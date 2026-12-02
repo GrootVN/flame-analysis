@@ -7,7 +7,7 @@
 - [x] Identify destination repository: GrootVN/flame-analysis; empty repository with no existing application or repository instructions.
 - [x] Implement a standalone public-repository C/C++ first release on feat/repository-analysis.
 - [x] Verify 13 unit/API tests and a live GitHub/Docker/browser acceptance workflow.
-- [ ] Publish source and documentation to GitHub; writes currently return HTTP 403, Resource not accessible by integration.
+- [x] Publish architecture documentation to GitHub main; implementation is delivered on feat/repository-analysis for pull-request review.
 - [ ] Complete broader private-repository, Java, Wokkah identity/project integration, and distributed execution scope.
 
 The phase descriptions below remain the broader target. See operations.md for the implemented scope and explicit deviations: public-repository URL entry instead of an installation picker, C/C++ only, one shared owner, SQLite queue, polling instead of SSE, exact within-scanner consolidation, and on-demand reports.
