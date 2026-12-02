@@ -1,0 +1,68 @@
+# Implementation plan and acceptance
+
+## Status
+
+- [x] Document GitHub-based workflow and architecture.
+- [x] Define proposed API, data, and execution contracts.
+- [ ] Identify destination repository, branch, stack, instructions, and existing integrations.
+- [ ] Implement and verify phases below in that repository.
+
+No scanner integration or application build has been completed. Checkboxes must be updated only with implementation and verification evidence.
+
+## Phase 0 — Repository integration
+
+Inspect repository instructions and existing edits. Identify frontend routing, project authorization, database/migrations, jobs, GitHub integration, artifact storage, and tests. Reuse established infrastructure. Record concrete commands and architectural adaptations here. Use an isolated feature branch; do not overwrite unrelated changes.
+
+Exit: implementation locations and runnable validation commands identified. GitHub App configuration requirements documented without secrets.
+
+## Phase 1 — Interface and contracts
+
+Implement repository/revision selection, Basic/Advanced settings, history, scan overview, progress, findings/detail, and reports. Use clearly labeled fixture data only where backend work is pending. Add typed request/response contracts following the existing stack.
+
+Exit: keyboard-accessible complete flow; loading/empty/error states; unavailable tools explained; invalid configurations blocked; no simulated scan presented as real execution.
+
+## Phase 2 — One real scanner
+
+Implement project authorization, GitHub App access, SHA resolution, isolated checkout, durable job submission, one source-capable scanner adapter/parser, persistence, events, cancellation, and artifact cleanup. Prefer Cppcheck as a candidate for C/C++; confirm installation and supported output before selecting the final tool/version.
+
+Exit: a controlled GitHub fixture revision produces expected findings linked to the exact SHA; valid zero findings works; refresh preserves state; cancellation stops child processes. Private-repository verification requires a configured installation and access to an authorized test repository.
+
+## Phase 3 — Multiple tools and consolidation
+
+Add a second compatible source scanner, retain observations and raw output, implement conservative versioned matching, and preserve scanner provenance. Add source-capable Java tools only after confirming input/version support. Do not silently replace patent-era tools with incompatible alternatives.
+
+Exit: equivalent observations merge; separate same-line issues remain separate; parser/tool failures produce an explicit partial or failed outcome.
+
+## Phase 4 — Review and reporting
+
+Implement versioned review decisions, filtered findings, text/CSV generation, source links, and authorized downloads. Persist exports with snapshot metadata.
+
+Exit: reviews survive reload; stale review edits conflict predictably; exported results match recorded snapshots; CSV handles quotes, newlines, Unicode, and formula-leading values.
+
+## Phase 5 — Reliability and rollout
+
+Verify worker leases/recovery, idempotent submissions, reconnect/replay, resource limits, cleanup, large-result pagination, cross-project authorization, and repository-scope enforcement. Document deployment, pinned scanner versions, license notices, App permissions, retention, backup/restore, and operational diagnostics.
+
+Exit: required project checks pass and runtime prerequisites are explicit. Report unverified production or private-access behavior honestly.
+
+## Required behavioral checks
+
+| Scenario | Expected result |
+| --- | --- |
+| Branch advances after scan submission | All findings retain the pinned SHA |
+| Selected repository inaccessible | Clear failure; no checkout or credential leakage |
+| Escaping subdirectory or symlink | Reject or prevent access outside target |
+| Missing source or compiled-only input | Explicit unsupported/empty-input outcome |
+| Tool reports findings via nonzero exit | Adapter classifies correctly |
+| One tool fails, another succeeds with zero findings | Partial result with usable coverage and warnings |
+| All tool outputs unparseable | Failed outcome, raw artifacts retained |
+| Same file/line, distinct rules | Separate findings unless explicit equivalence exists |
+| Repeated creation request | One scan for the same key/payload |
+| Cancel races with completion | One valid terminal state; no surviving tool process |
+| Worker restarts | Lease recovery; no duplicate observations/finalization |
+| User opens another project's scan/artifact | Access denied |
+| Large result set | Paginated queries; bounded event/log payloads |
+
+## Deferred scope
+
+Automatic PR scans, webhooks and GitHub checks; executing repository build commands; compiled Java analysis; submodules and LFS; mixed-language automatic scan plans; cross-commit review carryover; automated remediation; claims of automatic false-positive elimination.
