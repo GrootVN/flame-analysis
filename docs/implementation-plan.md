@@ -4,10 +4,21 @@
 
 - [x] Document GitHub-based workflow and architecture.
 - [x] Define proposed API, data, and execution contracts.
-- [ ] Identify destination repository, branch, stack, instructions, and existing integrations.
-- [ ] Implement and verify phases below in that repository.
+- [x] Identify destination repository: GrootVN/flame-analysis; empty repository with no existing application or repository instructions.
+- [x] Implement a standalone public-repository C/C++ first release on feat/repository-analysis.
+- [x] Verify 13 unit/API tests and a live GitHub/Docker/browser acceptance workflow.
+- [ ] Publish source and documentation to GitHub; writes currently return HTTP 403, Resource not accessible by integration.
+- [ ] Complete broader private-repository, Java, Wokkah identity/project integration, and distributed execution scope.
 
-No scanner integration or application build has been completed. Checkboxes must be updated only with implementation and verification evidence.
+The phase descriptions below remain the broader target. See operations.md for the implemented scope and explicit deviations: public-repository URL entry instead of an installation picker, C/C++ only, one shared owner, SQLite queue, polling instead of SSE, exact within-scanner consolidation, and on-demand reports.
+
+## Verification evidence
+
+- Python unit/API suite: 13 passing tests covering authentication/origin validation, input validation, archive extraction, idempotency, recovery, review conflicts, pagination, parsers, conservative consolidation, CSV handling, partial failure, and cancellation.
+- Scanner Docker image built successfully; verified Cppcheck 2.10 and Flawfinder 2.0.19.
+- Live scan target: david-a-wheeler/flawfinder at c4216b74cf2639ffa98503768bd6e4299b5440c9; 11 eligible source files, 102 observations, 98 consolidated findings, both tools completed.
+- Browser acceptance: revision loading, real scan, finding review, reload persistence, filtering, CSV download, and 390-pixel mobile layout passed with no JavaScript page errors.
+- Python compilation and JavaScript syntax checks passed. GitHub CI execution is unverified until source is published.
 
 ## Phase 0 — Repository integration
 

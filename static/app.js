@@ -1,0 +1,246 @@
+const $ = id => document.getElementById(id);
+const terminal = new Set(['completed', 'partial', 'failed', 'cancelled']);
+let token = sessionStorage.getItem('flame-token') || '';
+let tools = [], active = null, selected = null, offset = 0, total = 0, historyOffset = 0;
+let events = [], eventAfter = 0, polling = false, filterTimer, requestKey = null, requestPayload = '';
+const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function notice(message, error = false) {
+  $('notice').hidden = !message;
+  $('notice').className = error ? 'error' : '';
+  $('notice').textContent = message;
+}
+
+async function api(path, options = {}) {
+  const headers = {...options.headers, Authorization: `Bearer ${token}`};
+  if (options.body) headers['Content-Type'] = 'application/json';
+  const response = await fetch('/api' + path, {...options, headers});
+  if (response.status === 401) {
+    $('auth').hidden = false; $('setup').hidden = true; $('scan-view').hidden = true;
+    throw new Error('Workspace access token required.');
+  }
+  if (!response.ok) {
+    let data;
+    try { data = await response.json(); } catch { data = {}; }
+    throw new Error(typeof data.detail === 'string' ? data.detail : response.status === 422 ? 'Check the repository, revision, and scanner selection.' : `Request failed (${response.status}). Please retry.`);
+  }
+  return options.download ? response.blob() : response.json();
+}
+
+async function action(callback) {
+  try { await callback(); } catch (error) { notice(error.message, true); }
+}
+
+function tab(advanced) {
+  $('basic').hidden = advanced; $('advanced').hidden = !advanced;
+  $('basic-tab').setAttribute('aria-selected', String(!advanced));
+  $('advanced-tab').setAttribute('aria-selected', String(advanced));
+}
+$('basic-tab').onclick = () => tab(false);
+$('advanced-tab').onclick = () => tab(true);
+
+function renderTools() {
+  const custom = $('mode').value === 'custom';
+  const previous = new Set([...document.querySelectorAll('[name=tool]:checked')].map(x => x.value));
+  $('tool-options').innerHTML = tools.map(t => `<label><input name="tool" type="checkbox" value="${esc(t.id)}" ${!custom || previous.has(t.id) ? 'checked' : ''} ${!custom || !t.available ? 'disabled' : ''}>${esc(t.name)}<small>${t.available ? 'Available' : 'Not installed'}</small></label>`).join('');
+  if (custom && !previous.size) document.querySelectorAll('[name=tool]:not(:disabled)').forEach(x => x.checked = true);
+  selectionSummary();
+}
+
+function selectionSummary() {
+  const count = [...document.querySelectorAll('[name=tool]:checked')].length;
+  $('selection-summary').textContent = `${count} scanner${count === 1 ? '' : 's'} · public repository`;
+  $('run').disabled = !tools.some(t => t.available) || count === 0;
+}
+$('mode').onchange = renderTools;
+$('tool-options').onchange = selectionSummary;
+
+async function history(append = false) {
+  if (!append) historyOffset = 0;
+  const data = await api(`/scans?limit=20&offset=${historyOffset}`);
+  if (!append) $('history').replaceChildren();
+  if (!data.items.length && !append) $('history').innerHTML = '<p class="muted">Your analyses will appear here.</p>';
+  for (const scan of data.items) {
+    const button = document.createElement('button');
+    button.className = active?.id === scan.id ? 'selected' : '';
+    button.innerHTML = `${esc(scan.repository)}<small>${esc(scan.state)} · ${new Date(scan.createdAt).toLocaleDateString()}</small>`;
+    button.onclick = () => action(() => openScan(scan.id));
+    $('history').append(button);
+  }
+  historyOffset += data.items.length;
+  $('more-history').hidden = data.items.length < 20;
+}
+$('more-history').onclick = () => action(() => history(true));
+
+function newScan() {
+  active = null; selected = null; location.hash = '';
+  $('setup').hidden = false; $('scan-view').hidden = true; notice('');
+  $('new-scan').classList.add('active');
+  document.querySelectorAll('.history .selected').forEach(x => x.classList.remove('selected'));
+}
+$('new-scan').onclick = newScan;
+
+$('load-revisions').onclick = () => action(async () => {
+  $('load-revisions').disabled = true;
+  try {
+    const data = await api('/revisions?repository=' + encodeURIComponent($('repository').value));
+    $('revisions').replaceChildren();
+    for (const revision of [...new Set([...data.branches, ...data.tags])]) {
+      const option = document.createElement('option'); option.value = revision; $('revisions').append(option);
+    }
+    $('revision').value = data.defaultBranch;
+    notice(`Loaded branches and tags. ${data.note}`);
+  } finally { $('load-revisions').disabled = false; }
+});
+
+$('scan-form').onsubmit = event => {
+  event.preventDefault();
+  if (!$('scan-form').checkValidity()) { tab(false); $('scan-form').reportValidity(); return; }
+  action(async () => {
+    const data = {repository: $('repository').value.trim(), revision: $('revision').value.trim(), subdirectory: $('subdirectory').value.trim(),
+      language: 'cpp', mode: $('mode').value, toolIds: [...document.querySelectorAll('[name=tool]:checked')].map(x => x.value), groupBy: $('group-by').value};
+    const serialized = JSON.stringify(data);
+    if (!requestKey || serialized !== requestPayload) { requestKey = crypto.randomUUID(); requestPayload = serialized; }
+    $('run').disabled = true; notice('Submitting analysis…');
+    try {
+      const scan = await api('/scans', {method: 'POST', headers: {'Idempotency-Key': requestKey}, body: serialized});
+      requestKey = null; notice('');
+      await openScan(scan.id);
+    } finally { selectionSummary(); }
+  });
+};
+
+async function openScan(id) {
+  const scan = await api('/scans/' + id);
+  active = scan; selected = null; offset = 0; events = []; eventAfter = 0;
+  location.hash = id;
+  $('auth').hidden = true; $('setup').hidden = true; $('scan-view').hidden = false;
+  $('new-scan').classList.remove('active'); $('result-group').value = scan.groupBy;
+  $('search').value = ''; $('review-filter').value = ''; $('tool-filter').value = '';
+  renderScan();
+  await Promise.all([loadFindings(), loadEvents(), history()]);
+}
+
+function renderScan() {
+  const scan = active, done = terminal.has(scan.state);
+  $('scan-title').textContent = scan.repository;
+  $('scan-meta').textContent = `${scan.revision || 'Default branch'} · ${scan.commit ? scan.commit.slice(0, 12) : 'Resolving commit'} · ${scan.subdirectory || 'Entire repository'}`;
+  $('scan-state').textContent = scan.state;
+  $('file-count').textContent = scan.eligibleFiles ?? '—';
+  $('finding-count').textContent = scan.findingCount ?? '—';
+  $('tool-count').textContent = `${scan.toolRuns.filter(t => t.state === 'completed').length} / ${scan.toolIds.length}`;
+  $('cancel').hidden = done; $('cancel').disabled = scan.state === 'cancelling';
+  $('tool-runs').innerHTML = scan.toolIds.map(id => {
+    const run = scan.toolRuns.find(t => t.tool === id);
+    return `<div class="tool-run"><span>${esc(tools.find(t => t.id === id)?.name || id)}</span><span class="badge ${esc(run?.state || '')}">${esc(run?.state || (done ? 'not run' : 'waiting'))}</span></div>${run?.error ? `<p class="warning">${esc(run.error)}</p>` : ''}`;
+  }).join('');
+  $('warnings').hidden = !scan.warnings.length; $('warnings').textContent = scan.warnings.join(' ');
+  $('versions').textContent = scan.scannerVersions ? `Versions: ${scan.scannerVersions.replaceAll('\n', ' · ')} / ${scan.scannerImage.slice(0, 19)}` : '';
+  $('export-csv').disabled = !done; $('export-text').disabled = !done;
+  $('raw-artifacts').replaceChildren();
+  if (done) for (const run of scan.toolRuns) for (const stream of ['stdout', 'stderr']) {
+    const button = document.createElement('button'); button.className = 'secondary'; button.textContent = `${run.tool}.${stream}`;
+    button.onclick = () => action(() => download(`/scans/${scan.id}/raw/${run.tool}.${stream}`, `${run.tool}.${stream}`));
+    $('raw-artifacts').append(button);
+  }
+}
+
+async function loadEvents() {
+  const id = active.id, data = await api(`/scans/${id}/events?after=${eventAfter}`);
+  if (active?.id !== id) return;
+  events.push(...data.items); events = events.slice(-300);
+  if (data.items.length) eventAfter = data.items.at(-1).sequence;
+  $('events').textContent = events.map(e => `${new Date(e.created_at).toLocaleTimeString()}  ${e.message}`).join('\n') || 'Waiting for worker…';
+}
+
+async function loadFindings() {
+  if (!active) return;
+  const id = active.id;
+  const params = new URLSearchParams({q: $('search').value, status: $('review-filter').value, tool: $('tool-filter').value, group: $('result-group').value, limit: '25', offset});
+  const data = await api(`/scans/${id}/findings?${params}`);
+  if (active?.id !== id) return;
+  total = data.total; $('result-total').textContent = `(${total})`;
+  $('findings').replaceChildren();
+  if (!data.items.length) {
+    const tr = document.createElement('tr'), td = document.createElement('td'); td.colSpan = 4;
+    td.textContent = !terminal.has(active.state) ? 'Findings appear after processing completes.' : active.state === 'failed' || active.state === 'cancelled' ? 'No completed findings. Review the execution outcome above.' : 'No findings match this view. This does not establish that the code is free of vulnerabilities.';
+    tr.append(td); $('findings').append(tr);
+  }
+  for (const finding of data.items) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td><button class="finding-button">${esc(finding.rule)}</button><small>${esc(finding.path || 'Tool diagnostic')}</small></td><td>${finding.line ? 'Line ' + esc(finding.line) : '—'}</td><td>${esc(finding.severity)}</td><td><span class="badge">${esc(finding.review.status.replaceAll('_', ' '))}</span></td>`;
+    tr.querySelector('button').onclick = () => showFinding(finding);
+    $('findings').append(tr);
+  }
+  $('page-info').textContent = total ? `${offset + 1}–${Math.min(offset + 25, total)} of ${total}` : '0 findings';
+  $('previous').disabled = offset === 0; $('next').disabled = offset + 25 >= total;
+}
+
+function showFinding(finding) {
+  selected = finding;
+  $('detail-title').textContent = finding.rule;
+  $('detail-message').textContent = finding.message;
+  $('source-link').hidden = !finding.sourceUrl;
+  if (finding.sourceUrl) $('source-link').href = finding.sourceUrl;
+  $('evidence').replaceChildren();
+  for (const observation of finding.observations) {
+    const details = document.createElement('details'), summary = document.createElement('summary'), pre = document.createElement('pre');
+    summary.textContent = `${observation.tool} · ${observation.rule} · ${observation.severity}`;
+    pre.textContent = typeof observation.original === 'string' ? observation.original : JSON.stringify(observation.original, null, 2);
+    details.append(summary, pre); $('evidence').append(details);
+  }
+  $('review-status').value = finding.review.status; $('review-note').value = finding.review.note; $('review-error').textContent = '';
+  $('finding-dialog').showModal();
+}
+$('close-detail').onclick = () => $('finding-dialog').close();
+$('review-form').onsubmit = async event => {
+  event.preventDefault(); $('save-review').disabled = true;
+  try {
+    selected.review = await api(`/scans/${active.id}/findings/${selected.id}/review`, {method:'PATCH', body: JSON.stringify({status:$('review-status').value, note:$('review-note').value, version:selected.review.version})});
+    $('finding-dialog').close(); await loadFindings(); notice('Review saved.');
+  } catch (error) { $('review-error').textContent = error.message; }
+  finally { $('save-review').disabled = false; }
+};
+
+for (const id of ['search', 'review-filter', 'tool-filter', 'result-group']) {
+  $(id).addEventListener(id === 'search' ? 'input' : 'change', () => {
+    clearTimeout(filterTimer); filterTimer = setTimeout(() => { offset = 0; action(loadFindings); }, 180);
+  });
+}
+$('previous').onclick = () => { offset = Math.max(0, offset - 25); action(loadFindings); };
+$('next').onclick = () => { offset += 25; action(loadFindings); };
+$('cancel').onclick = () => action(async () => { await api(`/scans/${active.id}/cancel`, {method:'POST'}); await refresh(); });
+$('repeat').onclick = () => {
+  const scan = active; newScan();
+  for (const [id, key] of [['repository','repository'], ['revision','revision'], ['subdirectory','subdirectory'], ['group-by','groupBy'], ['mode','mode']]) $(id).value = scan[key];
+  renderTools(); document.querySelectorAll('[name=tool]').forEach(x => x.checked = scan.toolIds.includes(x.value)); selectionSummary(); tab(false);
+};
+
+async function download(path, filename) {
+  const blob = await api(path, {download:true}), url = URL.createObjectURL(blob), link = document.createElement('a');
+  link.href = url; link.download = filename; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+for (const format of ['text', 'csv']) $('export-' + format).onclick = () => action(() => download(`/scans/${active.id}/report?format=${format}`, `flame-${active.id}.${format === 'csv' ? 'csv' : 'txt'}`));
+
+async function refresh() {
+  if (!active || terminal.has(active.state) || polling) return;
+  polling = true;
+  try {
+    const id = active.id, scan = await api('/scans/' + id);
+    if (active?.id !== id) return;
+    active = scan; renderScan(); await loadEvents();
+    if (terminal.has(scan.state)) await Promise.all([loadFindings(), history()]);
+  } finally { polling = false; }
+}
+
+async function boot() {
+  const data = await api('/tools'); tools = data.tools;
+  $('auth').hidden = true; $('setup').hidden = false; $('tool-health').textContent = data.message;
+  renderTools(); await history();
+  const id = location.hash.slice(1);
+  if (/^[a-f0-9]{32}$/.test(id)) await openScan(id);
+}
+$('auth-form').onsubmit = event => { event.preventDefault(); token = $('access-token').value; sessionStorage.setItem('flame-token', token); action(boot); };
+$('change-token').onclick = () => { token = ''; sessionStorage.removeItem('flame-token'); active = null; $('setup').hidden = true; $('scan-view').hidden = true; $('auth').hidden = false; $('access-token').focus(); };
+setInterval(() => action(refresh), 1800);
+action(boot);

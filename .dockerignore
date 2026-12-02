@@ -1,0 +1,5 @@
+.git
+.flame
+.venv
+__pycache__
+test-results

@@ -1,0 +1,225 @@
+from contextlib import asynccontextmanager
+import fcntl
+import hmac
+import json
+import os
+import httpx
+from pathlib import Path
+from typing import Literal
+from urllib.parse import quote, urlsplit
+
+from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, field_validator
+
+from . import runner
+from .findings import export_report
+from .github import GitHub, repository_name, validate_scope
+from .store import Conflict, Store, TERMINAL, now
+from .worker import Worker
+
+STATIC = Path(__file__).resolve().parent.parent / "static"
+
+
+class ScanInput(BaseModel):
+    repository: str = Field(max_length=200)
+    revision: str = Field(default="", max_length=200, pattern=r"^[^\x00-\x1f]*$")
+    subdirectory: str = Field(default="", max_length=500)
+    language: Literal["cpp"] = "cpp"
+    mode: Literal["default", "custom"] = "default"
+    toolIds: list[Literal["cppcheck", "flawfinder"]] = Field(default_factory=list, max_length=2)
+    groupBy: Literal["file", "type"] = "file"
+
+    @field_validator("repository")
+    @classmethod
+    def valid_repository(cls, value):
+        return repository_name(value)
+
+    @field_validator("subdirectory")
+    @classmethod
+    def valid_scope(cls, value):
+        return validate_scope(value)
+
+
+class ReviewInput(BaseModel):
+    status: Literal["unreviewed", "confirmed", "false_positive", "accepted_risk"]
+    note: str = Field(default="", max_length=4000)
+    version: int = Field(ge=0)
+
+
+def create_app(directory=None, start_worker=True, access_token=None):
+    store = Store(directory or os.getenv("FLAME_DATA_DIR", ".flame"))
+    token = os.getenv("FLAME_ACCESS_TOKEN", "") if access_token is None else access_token
+    worker = Worker(store)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        lock = (store.directory / "server.lock").open("w")
+        try:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise RuntimeError("Only one FLAME process may use a data directory")
+            if start_worker:
+                worker.start()
+            yield
+        finally:
+            if start_worker:
+                worker.close()
+            lock.close()
+
+    app = FastAPI(title="FLAME Analysis", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.store = store
+
+    @app.middleware("http")
+    async def access(request: Request, call_next):
+        if request.url.path.startswith("/api/"):
+            origin = request.headers.get("origin")
+            if origin and urlsplit(origin).netloc != request.headers.get("host"):
+                return JSONResponse({"detail": "Cross-origin API requests are not allowed"}, status_code=403)
+            supplied = request.headers.get("authorization", "").removeprefix("Bearer ")
+            if token and not hmac.compare_digest(supplied.encode(), token.encode()):
+                return JSONResponse({"detail": "Enter the workspace access token"}, status_code=401)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.exception_handler(KeyError)
+    async def missing(request, error):
+        return JSONResponse({"detail": "Scan or finding not found"}, status_code=404)
+
+    @app.exception_handler(Conflict)
+    async def conflict(request, error):
+        return JSONResponse({"detail": str(error)}, status_code=409)
+
+    @app.exception_handler(ValueError)
+    async def invalid(request, error):
+        return JSONResponse({"detail": str(error)}, status_code=400)
+
+    @app.exception_handler(httpx.HTTPError)
+    async def upstream_failure(request, error):
+        return JSONResponse({"detail": "GitHub could not complete the request. Check the repository and retry later."}, status_code=502)
+
+    @app.get("/api/tools")
+    def tools():
+        available = bool(runner.image_id())
+        return {"tools": [{"id": key, **value, "available": available} for key, value in runner.TOOLS.items()],
+                "publicOnly": True, "javaAvailable": False,
+                "message": "Ready for C/C++ scans" if available else "Build the scanner image: docker build -f scanners.Dockerfile -t flame-scanners:local ."}
+
+    @app.get("/api/revisions")
+    def revisions(repository: str):
+        github = GitHub()
+        try:
+            return github.revisions(repository_name(repository))
+        finally:
+            github.close()
+
+    def effective(config):
+        data = config.model_dump()
+        data["toolIds"] = list(runner.TOOLS) if config.mode == "default" else sorted(set(config.toolIds))
+        if not data["toolIds"]:
+            raise ValueError("Select at least one scanner")
+        return data
+
+    @app.post("/api/validate")
+    def validate(config: ScanInput):
+        data = effective(config)
+        github = GitHub()
+        try:
+            return {**data, **github.resolve(data["repository"], data["revision"]), "scannerAvailable": bool(runner.image_id())}
+        finally:
+            github.close()
+
+    @app.post("/api/scans", status_code=202)
+    def create_scan(config: ScanInput, idempotency_key: str = Header(min_length=1, max_length=200)):
+        return store.create(effective(config), idempotency_key)
+
+    @app.get("/api/scans")
+    def list_scans(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
+        return {"items": store.list(limit, offset), "nextOffset": offset + limit}
+
+    @app.get("/api/scans/{scan_id}")
+    def scan_detail(scan_id: str):
+        doc = store.get(scan_id)
+        doc["findingCount"] = len(doc.pop("findings"))
+        return doc
+
+    @app.post("/api/scans/{scan_id}/cancel")
+    def cancel(scan_id: str):
+        def change(doc):
+            if doc["state"] == "queued":
+                doc["state"] = "cancelled"
+            elif doc["state"] not in TERMINAL:
+                doc["state"] = "cancelling"
+        return {"state": store.update(scan_id, change)["state"]}
+
+    @app.get("/api/scans/{scan_id}/events")
+    def events(scan_id: str, after: int = Query(0, ge=0)):
+        store.get(scan_id)
+        return {"items": store.events(scan_id, after)}
+
+    @app.get("/api/scans/{scan_id}/findings")
+    def findings(scan_id: str, q: str = "", status: str = "", tool: str = "", group: str = "file",
+                 limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
+        scan = store.get(scan_id)
+        values = [f for f in scan["findings"] if (not status or f["review"]["status"] == status)
+                  and (not tool or any(o["tool"] == tool for o in f["observations"]))
+                  and q.lower() in (f["path"] + " " + f["message"] + " " + f["rule"]).lower()]
+        if group == "type":
+            values.sort(key=lambda f: (f["rule"], f["path"], f["line"] or 0, f["id"]))
+        items = values[offset:offset + limit]
+        for f in items:
+            f["sourceUrl"] = (f'https://github.com/{scan["repository"]}/blob/{scan["commit"]}/{quote(f["path"], safe="/")}'
+                              + (f'#L{f["line"]}' if f["line"] and f["line"] > 0 else "")) if f["path"] else None
+        return {"items": items, "total": len(values)}
+
+    @app.patch("/api/scans/{scan_id}/findings/{finding_id}/review")
+    def review(scan_id: str, finding_id: str, input: ReviewInput):
+        result = {}
+        def change(doc):
+            if doc["state"] not in TERMINAL:
+                raise Conflict("Review is available after the scan finishes")
+            finding = next((f for f in doc["findings"] if f["id"] == finding_id), None)
+            if finding is None:
+                raise KeyError(finding_id)
+            if finding["review"]["version"] != input.version:
+                raise Conflict("This review changed. Refresh before saving again.")
+            result.update(status=input.status, note=input.note, version=input.version + 1, updatedAt=now(), reviewer="workspace owner")
+            finding["review"] = result
+        store.update(scan_id, change)
+        return result
+
+    @app.get("/api/scans/{scan_id}/report")
+    def report(scan_id: str, format: Literal["text", "csv"] = "text"):
+        scan = store.get(scan_id)
+        if scan["state"] not in TERMINAL:
+            raise Conflict("Reports are available after the scan finishes")
+        extension = "csv" if format == "csv" else "txt"
+        return Response(export_report(scan, format), media_type="text/csv" if format == "csv" else "text/plain",
+                        headers={"Content-Disposition": f'attachment; filename="flame-{scan_id}.{extension}"'})
+
+    @app.get("/api/scans/{scan_id}/raw/{artifact}")
+    def raw(scan_id: str, artifact: str):
+        scan = store.get(scan_id)
+        allowed = {f"{tool}.{stream}" for tool in runner.TOOLS for stream in ("stdout", "stderr")}
+        if artifact not in allowed or scan["state"] not in TERMINAL:
+            raise HTTPException(404, "Artifact unavailable")
+        # Use the validated ID from the stored record, never a user-supplied filesystem path.
+        path = store.directory / "artifacts" / scan["id"] / artifact
+        if not path.is_file():
+            raise HTTPException(404, "Artifact unavailable")
+        return FileResponse(path, media_type="text/plain", filename=artifact)
+
+    app.mount("/assets", StaticFiles(directory=STATIC), name="assets")
+
+    @app.get("/")
+    def index():
+        return FileResponse(STATIC / "index.html")
+
+    return app
