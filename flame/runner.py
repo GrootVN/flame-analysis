@@ -1,6 +1,6 @@
 """Credential-free, network-disabled scanner containers."""
 import os
-from pathlib import Path
+from functools import lru_cache
 import subprocess
 import time
 
@@ -8,6 +8,13 @@ IMAGE = os.getenv("FLAME_SCANNER_IMAGE", "flame-scanners:local")
 TOOLS = {
     "cppcheck": {"name": "Cppcheck", "language": "cpp", "parserVersion": "xml-v2-1"},
     "flawfinder": {"name": "Flawfinder", "language": "cpp", "parserVersion": "csv-1"},
+    "bandit": {"name": "Bandit", "language": "python", "parserVersion": "json-1"},
+    "shellcheck": {"name": "ShellCheck", "language": "shell", "parserVersion": "json-wrapper-1"},
+}
+LANGUAGES = {
+    "cpp": {"name": "C / C++", "extensions": {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hxx", ".hh"}},
+    "python": {"name": "Python", "extensions": {".py"}},
+    "shell": {"name": "Shell scripts", "extensions": {".sh", ".bash", ".ksh"}},
 }
 MAX_OUTPUT = 8 * 1024 * 1024
 
@@ -22,6 +29,21 @@ def image_id():
         return result.stdout.strip() if result.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
         return None
+
+
+@lru_cache(maxsize=8)
+def available_tools(resolved_image):
+    """Probe by immutable image ID so rebuilding invalidates old capabilities."""
+    try:
+        result = docker("run", "--rm", "--network=none", "--read-only", "--user", "65534:65534",
+                        "--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory=128m", "--pids-limit=32",
+                        resolved_image, "sh", "-c",
+                        'for tool in cppcheck flawfinder bandit shellcheck; do if command -v "$tool" >/dev/null; then echo "$tool"; fi; done')
+        if result.returncode:
+            raise ValueError("Could not inspect scanner image capabilities")
+        return frozenset(result.stdout.split()) & TOOLS.keys()
+    except OSError as error:
+        raise ValueError("Docker is unavailable") from error
 
 
 def cleanup(scan_id):
@@ -39,8 +61,14 @@ def execute(scan_id, tool, source, scope, artifact_directory, cancelled, timeout
     target = "/src" + ("/" + scope if scope else "")
     if tool == "cppcheck":
         command = ["cppcheck", "--enable=warning,style,performance,portability", "--xml", "--xml-version=2", "--quiet", target]
-    else:
+    elif tool == "flawfinder":
         command = ["flawfinder", "--csv", "--quiet", target]
+    elif tool == "bandit":
+        command = ["bandit", "--recursive", "--format", "json", "--ignore-nosec", "--ini", "/opt/flame/bandit.ini", "--exit-zero", target]
+    elif tool == "shellcheck":
+        command = ["python3", "/opt/flame/shellcheck_scan.py", target]
+    else:
+        raise ValueError("Unsupported scanner")
     common = ["docker", "run", "--rm", "--name", name, "--network=none", "--read-only", "--user", "65534:65534",
               "--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory=512m", "--cpus=1", "--pids-limit=64",
               "--log-driver=none", "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m", "--mount",
@@ -62,7 +90,7 @@ def execute(scan_id, tool, source, scope, artifact_directory, cancelled, timeout
                     raise InterruptedError("Scan cancelled")
                 if output.stat().st_size + errors.stat().st_size > MAX_OUTPUT:
                     raise ValueError("Scanner output exceeded its size limit")
-                # These exact command modes do not request a findings-specific exit code.
+                # Bandit uses --exit-zero; the ShellCheck wrapper handles its findings exit code.
                 if process.returncode != 0:
                     raise ValueError(f"Scanner exited with code {process.returncode}; inspect raw output")
                 return (errors if tool == "cppcheck" else output).read_text(errors="replace")
@@ -88,7 +116,7 @@ def execute(scan_id, tool, source, scope, artifact_directory, cancelled, timeout
 def versions(resolved_image):
     result = docker("run", "--rm", "--network=none", "--read-only", "--user", "65534:65534", "--cap-drop=ALL",
                     "--security-opt=no-new-privileges", "--memory=128m", "--pids-limit=32", resolved_image,
-                    "sh", "-c", "cppcheck --version; flawfinder --version")
+                    "sh", "-c", 'for tool in cppcheck flawfinder bandit shellcheck; do if command -v "$tool" >/dev/null; then echo "$tool:"; "$tool" --version || exit; fi; done')
     if result.returncode:
         raise ValueError("Could not inspect scanner versions")
     return result.stdout.strip()

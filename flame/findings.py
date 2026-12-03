@@ -57,6 +57,48 @@ def parse_flawfinder(output):
     return observations
 
 
+class ParsedOutput:
+    """A scanner may produce usable findings and explicitly report coverage errors."""
+    def __init__(self, observations, errors=()):
+        self.observations = observations
+        self.errors = errors
+
+
+def parse_bandit(output):
+    data = json.loads(output)
+    if not isinstance(data, dict) or not isinstance(data.get("results"), list) or not isinstance(data.get("errors"), list):
+        raise ValueError("Unsupported Bandit JSON output")
+    observations = []
+    for row in data["results"]:
+        observations.append({
+            "tool": "bandit", "rule": row["test_id"], "path": source_path(row["filename"]),
+            "line": int(row["line_number"]) or None, "severity": row["issue_severity"],
+            "message": row["issue_text"], "category": "CWE-" + str(row["issue_cwe"]["id"]) if (row.get("issue_cwe") or {}).get("id") else None,
+            "confidence": row.get("issue_confidence"), "original": row,
+        })
+    return ParsedOutput(observations, data["errors"])
+
+
+def parse_shellcheck(output):
+    data = json.loads(output)
+    if not isinstance(data, dict) or not isinstance(data.get("results"), list) or not isinstance(data.get("errors"), list) or not isinstance(data.get("files"), int):
+        raise ValueError("Unsupported ShellCheck wrapper output")
+    observations = []
+    for row in data["results"]:
+        observations.append({
+            "tool": "shellcheck", "rule": "SC" + str(row["code"]), "path": source_path(row["file"]),
+            "line": int(row["line"]) or None, "severity": row["level"],
+            "message": row["message"], "category": "shell", "original": row,
+        })
+    return ParsedOutput(observations, data["errors"])
+
+
+def parse_output(tool, output):
+    parsers = {"cppcheck": parse_cppcheck, "flawfinder": parse_flawfinder, "bandit": parse_bandit, "shellcheck": parse_shellcheck}
+    parsed = parsers[tool](output)
+    return parsed if isinstance(parsed, ParsedOutput) else ParsedOutput(parsed)
+
+
 def consolidate(observations):
     """Merge exact equivalents only; cross-tool rule equivalence is deliberately deferred."""
     grouped = {}

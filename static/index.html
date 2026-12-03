@@ -13,7 +13,7 @@
     <div class="nav-label">ANALYSIS HISTORY</div>
     <div id="history" class="history"><p class="muted">No analyses yet.</p></div>
     <button id="more-history" class="quiet" hidden>Load older analyses</button>
-    <div class="sidebar-foot"><span class="dot"></span> Local analysis workspace<small>Public GitHub · C / C++</small><button id="change-token" class="quiet">Workspace access</button></div>
+    <div class="sidebar-foot"><span class="dot"></span> Local analysis workspace<small>Public GitHub · C/C++ · Python · Shell</small><button id="change-token" class="quiet">Workspace access</button></div>
   </aside>
   <main>
     <header><span>WORKSPACE <span class="slash">/</span> <strong>Repository analysis</strong></span><span class="pill">FLAME / 01</span></header>
@@ -35,11 +35,11 @@
             <div class="input-action"><input id="repository" placeholder="owner / repository" required maxlength="200"><button type="button" id="load-revisions" class="secondary">Load revisions</button></div>
             <p class="hint">Enter a public repository name or its GitHub URL.</p>
             <div class="field-row"><div><label for="revision">Branch, tag, or commit</label><input id="revision" list="revisions" placeholder="Default branch" maxlength="200"><datalist id="revisions"></datalist></div><div><label for="subdirectory">Directory <span class="optional">optional</span></label><input id="subdirectory" placeholder="Entire repository" maxlength="500"></div></div>
-            <label for="language">Source language</label><select id="language"><option value="cpp">C / C++ source</option><option disabled>Java — not available in this release</option></select>
+            <label for="language">Source language</label><select id="language"><option value="cpp">C / C++ source</option><option value="python">Python source</option><option value="shell">Shell scripts</option><option disabled>Java — not available in this release</option></select>
             <label for="group-by">Group report by</label><select id="group-by"><option value="file">File name</option><option value="type">Finding type</option></select>
           </div>
           <div id="advanced" role="tabpanel" aria-labelledby="advanced-tab" hidden>
-            <label for="mode">Scanner selection</label><select id="mode"><option value="default">Default — all available C/C++ scanners</option><option value="custom">Custom selection</option></select>
+            <label for="mode">Scanner selection</label><select id="mode"><option value="default">Default — scanners for the selected language</option><option value="custom">Custom selection</option></select>
             <div id="tool-options"></div><p class="hint">Each scan records the image and tool versions it uses. Tools run without network access.</p>
           </div>
           <div class="form-footer"><span id="selection-summary" class="muted">2 scanners · public repository</span><button type="submit" id="run" class="primary">Start analysis <span>↗</span></button></div>
@@ -52,7 +52,7 @@
       <div class="stats"><div><span>SCAN OUTCOME</span><strong id="scan-state">Queued</strong></div><div><span>ELIGIBLE FILES</span><strong id="file-count">—</strong></div><div><span>UNIQUE FINDINGS</span><strong id="finding-count">—</strong></div><div><span>SCANNERS COMPLETE</span><strong id="tool-count">0 / 2</strong></div></div>
       <div class="panel"><div class="panel-heading"><h2>Execution</h2><button id="cancel" class="secondary">Cancel scan</button></div><div id="tool-runs"></div><p id="warnings" class="warning" hidden></p><details><summary>Progress log</summary><pre id="events"></pre></details><p id="versions" class="hint"></p></div>
       <div class="panel results"><div class="panel-heading"><h2>Findings <span id="result-total" class="muted"></span></h2><div class="actions"><button id="export-text" class="secondary">Export text</button><button id="export-csv" class="secondary">Export CSV</button></div></div>
-        <div class="filters"><input id="search" aria-label="Search findings" placeholder="Search files, rules, or descriptions…"><select id="review-filter" aria-label="Review status"><option value="">All review states</option><option value="unreviewed">Unreviewed</option><option value="confirmed">Confirmed</option><option value="false_positive">False positive</option><option value="accepted_risk">Accepted risk</option></select><select id="tool-filter" aria-label="Scanner"><option value="">All scanners</option><option value="cppcheck">Cppcheck</option><option value="flawfinder">Flawfinder</option></select><select id="result-group" aria-label="Group findings"><option value="file">By file</option><option value="type">By type</option></select></div>
+        <div class="filters"><input id="search" aria-label="Search findings" placeholder="Search files, rules, or descriptions…"><select id="review-filter" aria-label="Review status"><option value="">All review states</option><option value="unreviewed">Unreviewed</option><option value="confirmed">Confirmed</option><option value="false_positive">False positive</option><option value="accepted_risk">Accepted risk</option></select><select id="tool-filter" aria-label="Scanner"><option value="">All scanners</option></select><select id="result-group" aria-label="Group findings"><option value="file">By file</option><option value="type">By type</option></select></div>
         <div class="table-scroll"><table><thead><tr><th>Finding / file</th><th>Location</th><th>Scanner severity</th><th>Review</th></tr></thead><tbody id="findings"></tbody></table></div>
         <div class="pagination"><button id="previous" class="quiet">← Previous</button><span id="page-info" class="muted"></span><button id="next" class="quiet">Next →</button></div>
       </div>

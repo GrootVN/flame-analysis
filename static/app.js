@@ -39,20 +39,22 @@ function tab(advanced) {
 $('basic-tab').onclick = () => tab(false);
 $('advanced-tab').onclick = () => tab(true);
 
-function renderTools() {
+function renderTools(reset = false) {
   const custom = $('mode').value === 'custom';
   const previous = new Set([...document.querySelectorAll('[name=tool]:checked')].map(x => x.value));
-  $('tool-options').innerHTML = tools.map(t => `<label><input name="tool" type="checkbox" value="${esc(t.id)}" ${!custom || previous.has(t.id) ? 'checked' : ''} ${!custom || !t.available ? 'disabled' : ''}>${esc(t.name)}<small>${t.available ? 'Available' : 'Not installed'}</small></label>`).join('');
-  if (custom && !previous.size) document.querySelectorAll('[name=tool]:not(:disabled)').forEach(x => x.checked = true);
+  const compatible = tools.filter(t => t.language === $('language').value);
+  $('tool-options').innerHTML = compatible.map(t => `<label><input name="tool" type="checkbox" value="${esc(t.id)}" ${!custom || reset || previous.has(t.id) ? 'checked' : ''} ${!custom || !t.available ? 'disabled' : ''}>${esc(t.name)}<small>${t.available ? 'Available' : 'Rebuild image'}</small></label>`).join('');
   selectionSummary();
 }
 
 function selectionSummary() {
   const count = [...document.querySelectorAll('[name=tool]:checked')].length;
   $('selection-summary').textContent = `${count} scanner${count === 1 ? '' : 's'} · public repository`;
-  $('run').disabled = !tools.some(t => t.available) || count === 0;
+  const selectedIds = [...document.querySelectorAll('[name=tool]:checked')].map(x => x.value);
+  $('run').disabled = count === 0 || selectedIds.some(id => !tools.find(t => t.id === id)?.available);
 }
-$('mode').onchange = renderTools;
+$('mode').onchange = () => renderTools();
+$('language').onchange = () => renderTools(true);
 $('tool-options').onchange = selectionSummary;
 
 async function history(append = false) {
@@ -98,7 +100,7 @@ $('scan-form').onsubmit = event => {
   if (!$('scan-form').checkValidity()) { tab(false); $('scan-form').reportValidity(); return; }
   action(async () => {
     const data = {repository: $('repository').value.trim(), revision: $('revision').value.trim(), subdirectory: $('subdirectory').value.trim(),
-      language: 'cpp', mode: $('mode').value, toolIds: [...document.querySelectorAll('[name=tool]:checked')].map(x => x.value), groupBy: $('group-by').value};
+      language: $('language').value, mode: $('mode').value, toolIds: [...document.querySelectorAll('[name=tool]:checked')].map(x => x.value), groupBy: $('group-by').value};
     const serialized = JSON.stringify(data);
     if (!requestKey || serialized !== requestPayload) { requestKey = crypto.randomUUID(); requestPayload = serialized; }
     $('run').disabled = true; notice('Submitting analysis…');
@@ -116,6 +118,7 @@ async function openScan(id) {
   location.hash = id;
   $('auth').hidden = true; $('setup').hidden = true; $('scan-view').hidden = false;
   $('new-scan').classList.remove('active'); $('result-group').value = scan.groupBy;
+  $('tool-filter').innerHTML = '<option value="">All scanners</option>' + scan.toolIds.map(id => `<option value="${esc(id)}">${esc(tools.find(t => t.id === id)?.name || id)}</option>`).join('');
   $('search').value = ''; $('review-filter').value = ''; $('tool-filter').value = '';
   renderScan();
   await Promise.all([loadFindings(), loadEvents(), history()]);
@@ -213,6 +216,7 @@ $('cancel').onclick = () => action(async () => { await api(`/scans/${active.id}/
 $('repeat').onclick = () => {
   const scan = active; newScan();
   for (const [id, key] of [['repository','repository'], ['revision','revision'], ['subdirectory','subdirectory'], ['group-by','groupBy'], ['mode','mode']]) $(id).value = scan[key];
+  $('language').value = scan.language || 'cpp';
   renderTools(); document.querySelectorAll('[name=tool]').forEach(x => x.checked = scan.toolIds.includes(x.value)); selectionSummary(); tab(false);
 };
 

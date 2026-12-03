@@ -9,7 +9,7 @@ Provide one reproducible workflow for running multiple source analysis tools aga
 1. Open a Wokkah project and select FLAME Analysis.
 2. Choose a repository accessible through the configured GitHub App installation.
 3. Choose a branch, tag, or exact commit; optionally choose a repository-relative directory.
-4. Choose C/C++ or Java source and Default or Custom scanner selection.
+4. Choose C/C++, Python, or shell source and Default or Custom scanner selection. Java remains future work.
 5. Validate access, revision, target scope, and tool compatibility.
 6. Start a scan. Resolve and persist its exact commit SHA before scanning.
 7. Follow checkout, scanner execution, and processing progress.
@@ -21,7 +21,7 @@ Provide one reproducible workflow for running multiple source analysis tools aga
 | Screen | Content and behavior |
 | --- | --- |
 | History | Repository, requested revision, commit SHA, date, state, finding count; open and repeat actions |
-| New scan / Basic | Repository picker, revision selector, directory, language, initial report grouping |
+| New scan / Basic | Public repository URL/name, revision selector, directory, language, initial report grouping |
 | New scan / Advanced | Default/custom mode; compatible tools, versions, availability, supported options |
 | Overview | Immutable target/configuration, outcome, counts, missing coverage, tool failures |
 | Progress | Per-tool state, real elapsed time, sequenced logs, cancellation |

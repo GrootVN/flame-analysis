@@ -26,9 +26,9 @@ class ScanInput(BaseModel):
     repository: str = Field(max_length=200)
     revision: str = Field(default="", max_length=200, pattern=r"^[^\x00-\x1f]*$")
     subdirectory: str = Field(default="", max_length=500)
-    language: Literal["cpp"] = "cpp"
+    language: Literal["cpp", "python", "shell"] = "cpp"
     mode: Literal["default", "custom"] = "default"
-    toolIds: list[Literal["cppcheck", "flawfinder"]] = Field(default_factory=list, max_length=2)
+    toolIds: list[Literal["cppcheck", "flawfinder", "bandit", "shellcheck"]] = Field(default_factory=list, max_length=4)
     groupBy: Literal["file", "type"] = "file"
 
     @field_validator("repository")
@@ -107,10 +107,16 @@ def create_app(directory=None, start_worker=True, access_token=None):
 
     @app.get("/api/tools")
     def tools():
-        available = bool(runner.image_id())
-        return {"tools": [{"id": key, **value, "available": available} for key, value in runner.TOOLS.items()],
+        image = runner.image_id()
+        try:
+            installed = runner.available_tools(image) if image else set()
+        except (ValueError, OSError):
+            installed = set()
+        ready = len(installed) == len(runner.TOOLS)
+        return {"tools": [{"id": key, **value, "available": key in installed} for key, value in runner.TOOLS.items()],
+                "languages": [{"id": key, "name": value["name"]} for key, value in runner.LANGUAGES.items()],
                 "publicOnly": True, "javaAvailable": False,
-                "message": "Ready for C/C++ scans" if available else "Build the scanner image: docker build -f scanners.Dockerfile -t flame-scanners:local ."}
+                "message": "Ready for C/C++, Python, and shell scans" if ready else "Some scanners are missing. Build the image: docker build -f scanners.Dockerfile -t flame-scanners:local ."}
 
     @app.get("/api/revisions")
     def revisions(repository: str):
@@ -122,9 +128,12 @@ def create_app(directory=None, start_worker=True, access_token=None):
 
     def effective(config):
         data = config.model_dump()
-        data["toolIds"] = list(runner.TOOLS) if config.mode == "default" else sorted(set(config.toolIds))
+        compatible = [key for key, tool in runner.TOOLS.items() if tool["language"] == config.language]
+        data["toolIds"] = compatible if config.mode == "default" else sorted(set(config.toolIds))
         if not data["toolIds"]:
             raise ValueError("Select at least one scanner")
+        if not set(data["toolIds"]).issubset(compatible):
+            raise ValueError("Selected scanners are incompatible with the source language")
         return data
 
     @app.post("/api/validate")

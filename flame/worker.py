@@ -3,12 +3,9 @@ import threading
 import time
 
 from . import runner
-from .findings import consolidate, parse_cppcheck, parse_flawfinder
+from .findings import consolidate, parse_output
 from .github import GitHub
 from .store import TERMINAL
-
-EXTENSIONS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hxx", ".hh"}
-
 
 class Worker:
     def __init__(self, store):
@@ -66,14 +63,17 @@ class Worker:
             selected = source / scan["subdirectory"]
             if not selected.is_dir():
                 raise ValueError("Selected directory does not exist in this revision")
-            files = [p for p in selected.rglob("*") if p.is_file() and p.suffix.lower() in EXTENSIONS]
+            language = scan.get("language", "cpp")
+            extensions = runner.LANGUAGES[language]["extensions"]
+            files = [p for p in selected.rglob("*") if p.is_file() and p.suffix.lower() in extensions]
             if not files:
-                raise ValueError("No supported C/C++ source files found in the selected directory")
+                raise ValueError(f'No supported {runner.LANGUAGES[language]["name"]} source files found in the selected directory')
             self.store.update(scan_id, lambda doc: doc.update(eligibleFiles=len(files)))
             resolved_image = runner.image_id()
             if not resolved_image:
                 raise ValueError("Scanner image unavailable. Build scanners.Dockerfile before starting scans.")
             version_text = runner.versions(resolved_image)
+            installed = runner.available_tools(resolved_image)
             self.store.update(scan_id, lambda doc: doc.update(scannerImage=resolved_image, scannerVersions=version_text))
             self.state(scan_id, "running")
             observations = []
@@ -85,11 +85,16 @@ class Worker:
                 self.store.update(scan_id, lambda doc: doc.update(toolRuns=tool_runs))
                 self.store.event(scan_id, "tool", f"Running {tool}")
                 try:
+                    if tool not in installed:
+                        raise ValueError("Scanner missing from the image. Rebuild scanners.Dockerfile.")
                     raw = runner.execute(scan_id, tool, source, scan["subdirectory"], artifacts,
                                          lambda: self.cancelled(scan_id), resolved_image=resolved_image)
-                    parsed = (parse_cppcheck if tool == "cppcheck" else parse_flawfinder)(raw)
-                    observations.extend(parsed)
-                    run.update(state="completed", observations=len(parsed))
+                    parsed = parse_output(tool, raw)
+                    observations.extend(parsed.observations)
+                    run.update(state="partial" if parsed.errors else "completed", observations=len(parsed.observations))
+                    if parsed.errors:
+                        run["coverageErrors"] = parsed.errors
+                        run["error"] = "Some files could not be processed. Inspect raw output for details."
                 except InterruptedError:
                     run.update(state="cancelled")
                     raise
@@ -101,7 +106,8 @@ class Worker:
             self.state(scan_id, "processing")
             findings = consolidate(observations)
             successful = sum(run["state"] == "completed" for run in tool_runs)
-            outcome = "completed" if successful == len(tool_runs) else "partial" if successful else "failed"
+            usable = any(run["state"] in {"completed", "partial"} for run in tool_runs)
+            outcome = "completed" if successful == len(tool_runs) else "partial" if usable else "failed"
             def finish(doc):
                 if doc["state"] == "cancelling" or self.stop.is_set():
                     raise InterruptedError("Scan cancelled")

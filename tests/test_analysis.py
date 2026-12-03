@@ -142,7 +142,7 @@ class WorkerTests(unittest.TestCase):
             scan = store.claim()
             def snapshot(repo, sha, source, cancelled):
                 source.mkdir(parents=True); (source/'test.c').write_text('int main(void) { return 0; }')
-            with patch('flame.worker.GitHub') as github, patch('flame.runner.image_id', return_value='sha256:test'), patch('flame.runner.versions', return_value='test versions'), patch('flame.runner.cleanup'), patch('flame.runner.execute', side_effect=['<results><errors/></results>', ValueError('tool failed')]):
+            with patch('flame.worker.GitHub') as github, patch('flame.runner.image_id', return_value='sha256:test'), patch('flame.runner.versions', return_value='test versions'), patch('flame.runner.available_tools', return_value={'cppcheck','flawfinder'}), patch('flame.runner.cleanup'), patch('flame.runner.execute', side_effect=['<results><errors/></results>', ValueError('tool failed')]):
                 github.return_value.resolve.return_value = {'repository':'owner/repo', 'commit':'a'*40}
                 github.return_value.snapshot.side_effect = snapshot
                 Worker(store).run(scan)
@@ -158,7 +158,7 @@ class WorkerTests(unittest.TestCase):
             def snapshot(repo, sha, source, cancelled):
                 source.mkdir(parents=True); (source/'test.c').write_text('int x;')
                 store.update(scan['id'], lambda doc: doc.update(state='cancelling'))
-            with patch('flame.worker.GitHub') as github, patch('flame.runner.image_id', return_value='image'), patch('flame.runner.versions', return_value='versions'), patch('flame.runner.cleanup'), patch('flame.runner.execute') as execute:
+            with patch('flame.worker.GitHub') as github, patch('flame.runner.image_id', return_value='image'), patch('flame.runner.versions', return_value='versions'), patch('flame.runner.available_tools', return_value={'cppcheck'}), patch('flame.runner.cleanup'), patch('flame.runner.execute') as execute:
                 github.return_value.resolve.return_value = {'repository':'owner/repo', 'commit':'a'*40}
                 github.return_value.snapshot.side_effect = snapshot
                 Worker(store).run(scan)
