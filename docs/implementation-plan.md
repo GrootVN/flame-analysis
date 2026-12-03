@@ -7,12 +7,19 @@
 - [x] Identify destination repository: GrootVN/flame-analysis; empty repository with no existing application or repository instructions.
 - [x] Implement a standalone public-repository C/C++ first release on feat/repository-analysis.
 - [x] Verify 13 unit/API tests and a live GitHub/Docker/browser acceptance workflow.
+- [x] Expand to Bandit/Python and ShellCheck/shell, with language-aware configuration and image capability detection.
+- [x] Verify 20 unit/API checks plus 5 real container checks; Python and shell browser flows pass against public GitHub fixtures.
+- [x] Publish general-audience setup, Docker, and scanner-selection guides on the default branch.
 - [x] Publish architecture documentation to GitHub main; implementation is delivered on feat/repository-analysis for pull-request review.
 - [ ] Complete broader private-repository, Java, Wokkah identity/project integration, and distributed execution scope.
 
-The phase descriptions below remain the broader target. See operations.md for the implemented scope and explicit deviations: public-repository URL entry instead of an installation picker, C/C++ only, one shared owner, SQLite queue, polling instead of SSE, exact within-scanner consolidation, and on-demand reports.
+The phase descriptions below remain the broader target. See operations.md for the implemented scope and explicit deviations: public-repository URL entry instead of an installation picker, C/C++/Python/shell only, one shared owner, SQLite queue, polling instead of SSE, exact within-scanner consolidation, and on-demand reports. Private repositories and Java remain future work.
 
 ## Verification evidence
+
+Scanner expansion: Bandit 1.9.4 and ShellCheck 0.9.0 are verified in the expanded image. A 25-test run passed, including five real-container tests for findings, clean output, processing errors, and repository configuration isolation. Public GitHub fixture scans produced B307 for Python and SC2086 for shell. Browser checks verified compatible selection, source links to exact commit SHAs, review persistence, CSV downloads, and repeat-scan settings. GitHub CI unit and scanner-container jobs passed. The hosted CI image builds from the unmodified Dockerfile; the local managed environment used a temporary BuildKit CA secret for its TLS-inspecting proxy.
+
+The original C/C++ release evidence follows:
 
 - Python unit/API suite: 13 passing tests covering authentication/origin validation, input validation, archive extraction, idempotency, recovery, review conflicts, pagination, parsers, conservative consolidation, CSV handling, partial failure, and cancellation.
 - Scanner Docker image built successfully; verified Cppcheck 2.10 and Flawfinder 2.0.19.

@@ -87,6 +87,8 @@ python tests/browser_acceptance.py
 
 If Chromium is already installed, set CHROMIUM_PATH to its absolute executable path. The optional test creates a real scan of david-a-wheeler/flawfinder, saves a review, verifies persistence/filtering and CSV download, and captures desktop/mobile views into .flame/acceptance. It requires network and Docker, and intentionally does not run in the unit CI job. Set FLAME_TEST_URL/FLAME_ACCESS_TOKEN if the running test target requires them.
 
+`python tests/browser_languages.py` verifies the added Python/shell UI flows against the public fixtures on the implementation branch, including compatible selection, real findings, exact source links, saved reviews, exports, and repeat settings. It uses the same browser and test-target environment variables.
+
 Real scanner container checks run in the scanner-containers CI job. After building the image locally, run:
 
 ```sh

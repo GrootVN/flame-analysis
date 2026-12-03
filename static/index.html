@@ -42,7 +42,7 @@
             <label for="mode">Scanner selection</label><select id="mode"><option value="default">Default — scanners for the selected language</option><option value="custom">Custom selection</option></select>
             <div id="tool-options"></div><p class="hint">Each scan records the image and tool versions it uses. Tools run without network access.</p>
           </div>
-          <div class="form-footer"><span id="selection-summary" class="muted">2 scanners · public repository</span><button type="submit" id="run" class="primary">Start analysis <span>↗</span></button></div>
+          <div class="form-footer"><span id="selection-summary" class="muted">Checking scanners…</span><button type="submit" id="run" class="primary" disabled>Start analysis <span>↗</span></button></div>
         </form>
         <aside class="context"><div class="context-icon">⌘</div><h2>From source to clarity.</h2><p>Choose a revision. FLAME pins the exact commit, runs the selected tools, and brings their findings together.</p><ol><li><span>01</span><div>Pin your source<small>Every result links to its scanned commit.</small></div></li><li><span>02</span><div>Inspect the evidence<small>Original scanner output stays available.</small></div></li><li><span>03</span><div>Make the call<small>Review findings and export a report.</small></div></li></ol><div id="tool-health" class="health">Checking scanner availability…</div></aside>
       </div>
