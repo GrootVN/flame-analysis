@@ -1,6 +1,14 @@
 # FLAME repository analysis
 
-A working first release of a GitHub-based source analysis workspace for Wokkah, inspired by FLAME. Select a public GitHub repository/revision, run Cppcheck and Flawfinder, inspect saved findings and original evidence, record review decisions, and export text/CSV reports.
+A working GitHub-based source analysis workspace for Wokkah, inspired by FLAME. Select a public GitHub repository/revision, run compatible scanners, inspect saved findings and original evidence, record review decisions, and export text/CSV reports.
+
+**New to the project? Read [Getting started](docs/getting-started.md) and [Docker explained](docs/docker-explained.md).** These guides explain which terminal to use on Windows, what to install, and how to run your first scan. See the [scanner catalog](docs/scanners.md) for the available tools and cost information.
+
+| Source language | Included scanners | Scanner subscription |
+| --- | --- | --- |
+| C / C++ | Cppcheck, Flawfinder | None |
+| Python | Bandit | None |
+| Shell scripts | ShellCheck | None |
 
 ## Start here
 
@@ -47,7 +55,7 @@ docker build -f scanners.Dockerfile -t flame-scanners:local .
 python -m flame
 ```
 
-The Docker build installs Cppcheck and Flawfinder and may take several minutes on the first run. Keep the final command running in your terminal, then open **[http://127.0.0.1:3000](http://127.0.0.1:3000)** in your browser.
+The Docker build installs Cppcheck, Flawfinder, Bandit, and ShellCheck and may take several minutes on the first run. Keep the final command running in your terminal, then open **[http://127.0.0.1:3000](http://127.0.0.1:3000)** in your browser.
 
 ### 4. Run your first scan
 
@@ -58,6 +66,8 @@ The Docker build installs Cppcheck and Flawfinder and may take several minutes o
 5. Choose a review status, add a note, and click **Save review**. Use **Export text** or **Export CSV** to download results.
 
 History and review decisions remain available after a browser refresh or server restart. The example repository can change, so your finding counts may differ from our acceptance test.
+
+For your own repository, choose **Python** or **Shell scripts** when appropriate. Default mode selects compatible scanners automatically. Scan a mixed-language repository once per language. After updating from the original C/C++ release, rebuild the image to install the added tools.
 
 ### 5. Stop and restart
 
@@ -82,7 +92,7 @@ Scans and reviews are stored in `.flame/flame.sqlite`; raw outputs are in `.flam
 | The page says scanners are not installed | Run the Docker build command in step 3, then refresh the page. |
 | `fcntl` cannot be imported | You are using native Windows Python. Run the application inside Linux/WSL2. |
 | Port 3000 is already occupied | Start with `PORT=3001 python -m flame` and open `http://127.0.0.1:3001`. |
-| No supported source files found | Select a public repository/directory containing C/C++ files. Java and compiled-code analysis are not implemented. |
+| No supported source files found | Match the source language to the repository: C/C++, Python (`.py`), or shell (`.sh`, `.bash`, `.ksh`). Java and compiled-code analysis are not implemented. |
 | Scan is partial or failed | Read the execution messages and download raw scanner output for details. |
 | Repository/revision unavailable | Check the spelling and revision. Private repositories are not supported in this release. |
 | GitHub API rate limit reached | Wait for the public API limit to reset and retry. No GitHub login is required or used by this release. |
@@ -106,12 +116,15 @@ Node.js is only needed for the JavaScript syntax check above, not for running th
 - [API and data contract](docs/api-and-data.md)
 - [Implementation and acceptance plan](docs/implementation-plan.md)
 - [Operations and implemented API](https://github.com/GrootVN/flame-analysis/blob/feat/repository-analysis/docs/operations.md)
+- [Beginner setup guide](docs/getting-started.md)
+- [Docker explained](docs/docker-explained.md)
+- [Scanner choices and costs](docs/scanners.md)
 
 ## Scope
 
 Select a GitHub repository and revision, run compatible static analysis tools, consolidate findings while retaining scanner evidence, review results, and export text/CSV reports.
 
-The initial release uses manual public-repository C/C++ scans. Private GitHub App access, Java tools, PR triggers, GitHub checks, automatic builds, submodule traversal, Git LFS hydration, and cross-scan review carryover are deferred. Finding consolidation merges exact equivalents within a scanner; cross-tool rule equivalence requires further validated mappings.
+The current release uses manual public-repository scans for C/C++, Python, and shell scripts. Private GitHub App access, Java tools, PR triggers, GitHub checks, automatic builds, submodule traversal, Git LFS hydration, and cross-scan review carryover are deferred. Finding consolidation merges exact equivalents within a scanner; cross-tool rule equivalence requires further validated mappings.
 
 ## Current status
 
