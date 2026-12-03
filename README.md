@@ -1,137 +1,127 @@
 # FLAME repository analysis
 
-A working GitHub-based source analysis workspace for Wokkah, inspired by FLAME. Select a public GitHub repository/revision, run compatible scanners, inspect saved findings and original evidence, record review decisions, and export text/CSV reports.
+Check a public GitHub repository for possible code problems, review the findings in your browser, and download a report. Supports **C/C++, Python, and shell scripts**.
 
-**New to the project? Read [Getting started](docs/getting-started.md) and [Docker explained](docs/docker-explained.md).** These guides explain which terminal to use on Windows, what to install, and how to run your first scan. See the [scanner catalog](docs/scanners.md) for the available tools and cost information.
+[Install and open](#install-and-open) · [Run your first scan](#run-your-first-scan) · [Troubleshooting](#troubleshooting) · [Technical reference](docs/technical-reference.md)
 
-| Source language | Included scanners | Scanner subscription |
-| --- | --- | --- |
-| C / C++ | Cppcheck, Flawfinder | None |
-| Python | Bandit | None |
-| Shell scripts | ShellCheck | None |
+The runnable application is on **[feat/repository-analysis](https://github.com/GrootVN/flame-analysis/tree/feat/repository-analysis)** while [pull request #1](https://github.com/GrootVN/flame-analysis/pull/1) is under review. Use the clone command below to get that branch. This is an application you run on your computer; GitHub does not host a running version.
 
-## Start here
+## Before you start
 
-The runnable implementation is on **[feat/repository-analysis](https://github.com/GrootVN/flame-analysis/tree/feat/repository-analysis)** and is under review in [pull request #1](https://github.com/GrootVN/flame-analysis/pull/1). Clone that branch using the command below. The GitHub repository contains source code; there is no hosted application or one-click installer yet.
+You need **Git, Python 3.12 or newer, and Docker** on Linux or Ubuntu through WSL2 on Windows. A GitHub login is not needed to scan public repositories. Private repositories and native Windows Python are not supported yet; macOS has not been verified.
 
-### 1. Prepare your computer
+**What is Docker?** Docker prepares the scanners in an **image**—a reusable toolbox—and runs them in temporary **containers**. FLAME starts the containers for you. They inspect the downloaded code without changing or executing it. Build the image during setup, then reuse it for your scans. Keep Docker running while using FLAME.
 
-- **Linux:** install Git, Python 3.12 or newer with virtual-environment support, and Docker Engine. Start Docker and make sure your user can run `docker info`.
-- **Windows:** use WSL2 with an Ubuntu distribution, plus Docker Desktop configured to use Linux containers and WSL integration for that distribution. Run all commands below in the **Ubuntu/WSL terminal**, not PowerShell or Command Prompt. Install Git and Python 3.12+ with virtual-environment support inside WSL. If you do not have WSL, start with [Microsoft's WSL installation guide](https://learn.microsoft.com/en-us/windows/wsl/install); for Docker integration, see [Docker's WSL guide](https://docs.docker.com/desktop/features/wsl/).
-- Native Windows Python is not supported: this release uses Linux filesystem locking and Docker bind mounts. macOS has not been verified.
+<details>
+<summary><strong>Windows: set up Ubuntu and Docker Desktop first</strong></summary>
 
-Check prerequisites in your Linux/WSL terminal:
+1. Open **PowerShell as Administrator** and install Ubuntu:
 
-```sh
-git --version
+   ```powershell
+   wsl --install -d Ubuntu
+   ```
+
+2. Restart if prompted. Open **Ubuntu** from the Start menu and create its Linux username and password.
+3. Install and start [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/). Use Linux containers and enable **Settings → Resources → WSL Integration → Ubuntu**. See [Docker's WSL integration guide](https://docs.docker.com/desktop/features/wsl/).
+4. In the **Ubuntu terminal**, install the basic packages:
+
+   ```bash
+   sudo apt update
+   sudo apt install -y git python3 python3-venv
+   ```
+
+Continue below in **Ubuntu**, not at a Windows `C:\...>` prompt. If WSL installation fails, follow [Microsoft's installation guide](https://learn.microsoft.com/en-us/windows/wsl/install).
+
+</details>
+
+On Linux, install Git, Python with virtual-environment support, and Docker Engine using your distribution's instructions.
+
+Check these in your **Ubuntu/Linux terminal**:
+
+```bash
 python3 --version
+git --version
 docker info
 ```
 
-Python must report 3.12 or newer, and `docker info` must successfully contact the daemon. Docker must run locally and have access to the same source paths as the app.
+Python must report **3.12 or newer**, and `docker info` must show Docker server information without an error.
 
-### 2. Download the implementation
+## Install and open
 
-```sh
+Run these commands one line at a time in your **Ubuntu/Linux terminal**:
+
+```bash
+cd ~
 git clone --branch feat/repository-analysis https://github.com/GrootVN/flame-analysis.git
 cd flame-analysis
-```
-
-If you already cloned the repository, run these inside its folder instead:
-
-```sh
-git fetch origin
-git switch feat/repository-analysis
-git pull --ff-only
-```
-
-### 3. Install and start
-
-```sh
 python3 -m venv .venv
-. .venv/bin/activate
+source .venv/bin/activate
 python -m pip install -r requirements.txt
 docker build -f scanners.Dockerfile -t flame-scanners:local .
 python -m flame
 ```
 
-The Docker build installs Cppcheck, Flawfinder, Bandit, and ShellCheck and may take several minutes on the first run. Keep the final command running in your terminal, then open **[http://127.0.0.1:3000](http://127.0.0.1:3000)** in your browser.
+The Docker build downloads and installs the scanners; the first build may take several minutes. Keep the final command running, then open **[http://localhost:3000](http://localhost:3000)** in your browser. On Windows, your normal Windows browser works.
 
-### 4. Run your first scan
+Already cloned the repository? Run `git fetch origin`, `git switch feat/repository-analysis`, and `git pull --ff-only` inside its folder before continuing with the virtual-environment commands above.
 
-1. Enter `david-a-wheeler/flawfinder` in **GitHub repository**. This public repository includes C/C++ test examples with findings to inspect.
-2. Click **Load revisions** and keep its default branch. Leave **Directory** empty to scan the whole repository.
+## Run your first scan
+
+1. Enter **`david-a-wheeler/flawfinder`** in GitHub repository.
+2. Click **Load revisions** and keep the default branch. Leave Directory empty to check the whole repository.
 3. Keep **C / C++ source** and the default scanners, then click **Start analysis**.
-4. Wait for the final outcome. Click a finding to see its evidence and its exact source revision on GitHub.
-5. Choose a review status, add a note, and click **Save review**. Use **Export text** or **Export CSV** to download results.
+4. Click a finding to read its evidence and open the exact source revision on GitHub.
+5. Save a review decision, or use **Export text / Export CSV** to download the results.
 
-History and review decisions remain available after a browser refresh or server restart. The example repository can change, so your finding counts may differ from our acceptance test.
+For your own repository, choose the matching language. Default mode selects the appropriate tools; Advanced Options lets you choose a compatible subset. Scan mixed-language repositories once per language.
 
-For your own repository, choose **Python** or **Shell scripts** when appropriate. Default mode selects compatible scanners automatically. Scan a mixed-language repository once per language. After updating from the original C/C++ release, rebuild the image to install the added tools.
+| Choose | Tools used | What they check |
+| --- | --- | --- |
+| C / C++ | Cppcheck, Flawfinder | Programming errors and potentially unsafe patterns |
+| Python | Bandit | Common Python security issues |
+| Shell scripts | ShellCheck | Shell syntax, quoting, and scripting mistakes |
 
-### 5. Stop and restart
+These tools run locally with **no scanner subscription or API key**. They use your computer's resources. A finding is a warning to investigate, not proof of a vulnerability. A completed scan does not prove the code is problem-free. **Partial** means coverage is incomplete; inspect the execution messages and raw output.
 
-Press **Ctrl+C** in the server terminal to stop it. On later runs, open a Linux/WSL terminal in the project folder and run:
+## Stop, restart, and update
 
-```sh
-. .venv/bin/activate
+**Stop:** press **Ctrl+C** in the server terminal.
+
+**Start another day:** open Ubuntu/Linux, go to the project folder, and run:
+
+```bash
+cd ~/flame-analysis
+source .venv/bin/activate
 python -m flame
 ```
 
-You do not need to reinstall dependencies or rebuild the scanner image each time. Run `git pull --ff-only` to get branch updates; reinstall requirements or rebuild the image when those files change.
+**Update:** stop FLAME, then run these in the project folder:
 
-Scans and reviews are stored in `.flame/flame.sqlite`; raw outputs are in `.flame/artifacts/`. Keep that directory to preserve history. Do not commit it to GitHub. See [Operations](https://github.com/GrootVN/flame-analysis/blob/feat/repository-analysis/docs/operations.md) for backups and recovery.
+```bash
+git pull --ff-only
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+docker build -f scanners.Dockerfile -t flame-scanners:local .
+python -m flame
+```
 
-### Troubleshooting
+Rebuilding installs new or updated scanners; restarting alone does not update an image. You do not need to rebuild between ordinary scans. Keep the **`.flame` folder** to preserve scan history, reviews, and raw output. It is ignored by Git.
+
+## Troubleshooting
 
 | Problem | What to do |
 | --- | --- |
-| `requirements.txt` or `scanners.Dockerfile` is missing | Switch to `feat/repository-analysis` using step 2. |
-| `python3 -m venv` fails | Install your distribution's Python virtual-environment package; on Ubuntu this is commonly `python3-venv`. Verify Python is at least 3.12. |
-| Docker is unavailable or permission is denied | Start Docker; on Windows enable WSL integration for your Ubuntu distribution. Verify `docker info` works from the same terminal. |
-| The page says scanners are not installed | Run the Docker build command in step 3, then refresh the page. |
-| `fcntl` cannot be imported | You are using native Windows Python. Run the application inside Linux/WSL2. |
-| Port 3000 is already occupied | Start with `PORT=3001 python -m flame` and open `http://127.0.0.1:3001`. |
-| No supported source files found | Match the source language to the repository: C/C++, Python (`.py`), or shell (`.sh`, `.bash`, `.ksh`). Java and compiled-code analysis are not implemented. |
+| `'source' is not recognized` or `fcntl` cannot be imported | You are using Windows Command Prompt/Python. Run the app in Ubuntu through WSL2. |
+| Docker is unknown or cannot connect | Start Docker Desktop/Engine; on Windows enable Ubuntu's WSL integration. Verify `docker info` in Ubuntu. |
+| `python3 -m venv` fails | Install the virtual-environment package for your Python, such as `python3-venv` on Ubuntu. Verify Python is at least 3.12. |
+| `requirements.txt` is missing | Open the project folder and switch to `feat/repository-analysis`. |
+| A scanner is missing or Start analysis is disabled | Wait for scanner detection. If a tool is missing, rebuild the image and refresh the page. |
+| Port 3000 is occupied | Run `PORT=3001 python -m flame` and open `http://localhost:3001`. |
+| No supported source files found | Match the language and directory to the code: C/C++, Python `.py`, or shell `.sh` / `.bash` / `.ksh`. |
+| Repository or revision unavailable | Check the name/revision. Private repositories are not supported. |
+| GitHub API rate limit reached | Wait for the public API limit to reset and retry. |
 | Scan is partial or failed | Read the execution messages and download raw scanner output for details. |
-| Repository/revision unavailable | Check the spelling and revision. Private repositories are not supported in this release. |
-| GitHub API rate limit reached | Wait for the public API limit to reset and retry. No GitHub login is required or used by this release. |
 
-The server binds to loopback by default. Run one process per data directory. No GitHub token is required for public repositories; unauthenticated GitHub API rate limits apply.
+## For developers and administrators
 
-To listen beyond localhost, configure `FLAME_HOST` and `FLAME_ACCESS_TOKEN`. Remote binding without a token is refused by the entry point. Use TLS through an authenticated reverse proxy for remote use. All token holders share one owner's workspace; this is not a multi-tenant deployment.
-
-## Verify
-
-```sh
-python -m unittest discover -s tests -v
-node --check static/app.js
-```
-
-Node.js is only needed for the JavaScript syntax check above, not for running the application. The optional real GitHub/Docker/browser check is documented in [Operations](https://github.com/GrootVN/flame-analysis/blob/feat/repository-analysis/docs/operations.md).
-
-## Review documents
-
-- [System architecture](docs/architecture.md)
-- [API and data contract](docs/api-and-data.md)
-- [Implementation and acceptance plan](docs/implementation-plan.md)
-- [Operations and implemented API](https://github.com/GrootVN/flame-analysis/blob/feat/repository-analysis/docs/operations.md)
-- [Beginner setup guide](docs/getting-started.md)
-- [Docker explained](docs/docker-explained.md)
-- [Scanner choices and costs](docs/scanners.md)
-
-## Scope
-
-Select a GitHub repository and revision, run compatible static analysis tools, consolidate findings while retaining scanner evidence, review results, and export text/CSV reports.
-
-The current release uses manual public-repository scans for C/C++, Python, and shell scripts. Private GitHub App access, Java tools, PR triggers, GitHub checks, automatic builds, submodule traversal, Git LFS hydration, and cross-scan review carryover are deferred. Finding consolidation merges exact equivalents within a scanner; cross-tool rule equivalence requires further validated mappings.
-
-## Current status
-
-Implemented as a standalone FastAPI application, SQLite-backed single-worker queue, Docker scanner runner, and dependency-free browser interface. This repository was empty, so there was no existing Wokkah application to integrate. The architecture and API design documents describe the broader intended system; [Operations](https://github.com/GrootVN/flame-analysis/blob/feat/repository-analysis/docs/operations.md) distinguishes the actual first-release API and limitations.
-
-## Source and interpretation
-
-Based on US10762211B2, “Source code diagnostic instrument”: https://patents.google.com/patent/US10762211B2/en
-
-The patent describes configuration, multiple scanner execution, parsing, duplicate removal, and reporting. Repository selection, persisted history, interactive review, progress replay, and isolated workers are proposed product and engineering extensions.
+The [technical reference](docs/technical-reference.md) contains architecture, the actual API, scanner behavior and licenses, configuration, backups, tests, and planned improvements. Everything needed to start using FLAME is on this page.
