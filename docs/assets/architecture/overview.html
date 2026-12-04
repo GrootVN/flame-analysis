@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Adapted from the supplied architecture diagram export; labels updated for the four-scanner release. -->
+<title>Scan pipeline overview</title>
+
+
+
+</head>
+<body>
+
+
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&amp;family=Space+Grotesk:wght@700&amp;display=swap">
+<style>body{margin:0} *,*::before,*::after{box-sizing:border-box}</style>
+
+<div style="position: relative; width: 1600px; height: 816px; background: #f8fafc; font-family: Inter, sans-serif; color: #0f172a">
+
+<svg role="img" aria-label="From Select your code to Prepare the scan" width="47" height="8" viewBox="0 0 47 8" style="position: absolute; left: 320px; top: 356px; overflow: visible; fill: none; stroke: #475569; stroke-width: 3"><defs><marker id="a1" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#475569" stroke="none"></path></marker></defs><path d="M 0 4 L 41 4" marker-end="url(#a1)"></path></svg>
+<svg role="img" aria-label="From Prepare the scan to Inspect the code" width="47" height="8" viewBox="0 0 47 8" style="position: absolute; left: 624px; top: 356px; overflow: visible; fill: none; stroke: #475569; stroke-width: 3"><defs><marker id="a2" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#475569" stroke="none"></path></marker></defs><path d="M 0 4 L 41 4" marker-end="url(#a2)"></path></svg>
+<svg role="img" aria-label="From Inspect the code to Organize findings" width="47" height="8" viewBox="0 0 47 8" style="position: absolute; left: 928px; top: 356px; overflow: visible; fill: none; stroke: #475569; stroke-width: 3"><defs><marker id="a3" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#475569" stroke="none"></path></marker></defs><path d="M 0 4 L 41 4" marker-end="url(#a3)"></path></svg>
+<svg role="img" aria-label="From Organize findings to Review and export" width="47" height="8" viewBox="0 0 47 8" style="position: absolute; left: 1232px; top: 356px; overflow: visible; fill: none; stroke: #475569; stroke-width: 3"><defs><marker id="a4" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#475569" stroke="none"></path></marker></defs><path d="M 0 4 L 41 4" marker-end="url(#a4)"></path></svg>
+
+<svg role="img" aria-label="From Prepare the scan to Saved data: save progress" width="8" height="127" viewBox="0 0 8 127" style="position: absolute; left: 492px; top: 520px; overflow: visible; fill: none; stroke: #64748b; stroke-width: 2; stroke-dasharray: 6 6"><defs><marker id="a5" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#64748b" stroke="none"></path></marker></defs><path d="M 4 0 L 4 123" marker-end="url(#a5)"></path></svg>
+<svg role="img" aria-label="From Organize findings to Saved data: save findings" width="8" height="127" viewBox="0 0 8 127" style="position: absolute; left: 1100px; top: 520px; overflow: visible; fill: none; stroke: #64748b; stroke-width: 2; stroke-dasharray: 6 6"><defs><marker id="a6" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#64748b" stroke="none"></path></marker></defs><path d="M 4 0 L 4 123" marker-end="url(#a6)"></path></svg>
+<svg role="img" aria-label="From Saved data to Review and export: read results" width="8" height="127" viewBox="0 0 8 127" style="position: absolute; left: 1372px; top: 521px; overflow: visible; fill: none; stroke: #64748b; stroke-width: 2; stroke-dasharray: 6 6"><defs><marker id="a7" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#64748b" stroke="none"></path></marker></defs><path d="M 4 127 L 4 4" marker-end="url(#a7)"></path></svg>
+<svg role="img" aria-label="From Review and export to Saved data: save reviews" width="8" height="127" viewBox="0 0 8 127" style="position: absolute; left: 1436px; top: 520px; overflow: visible; fill: none; stroke: #64748b; stroke-width: 2; stroke-dasharray: 6 6"><defs><marker id="a8" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#64748b" stroke="none"></path></marker></defs><path d="M 4 0 L 4 123" marker-end="url(#a8)"></path></svg>
+
+<div style="position: absolute; left: 64px; top: 56px; font-family: 'Space Grotesk', sans-serif; font-size: 44px; font-weight: 700">From repository to reviewed findings</div>
+<div style="position: absolute; left: 64px; top: 124px; font-size: 20px; color: #475569">Static analysis of public C/C++, Python, and shell code in five steps</div>
+
+<div style="position: absolute; left: 64px; top: 200px; width: 256px; height: 320px; box-sizing: border-box; padding: 24px 20px; display: flex; background: #1d4ed8; color: #ffffff; border-radius: 20px"><span style="display: flex; flex-direction: column"><b style="font-family: 'Space Grotesk', sans-serif; font-size: 64px; line-height: 64px">1</b><b style="font-size: 20px; line-height: 26px; margin-top: 16px">Select your code</b><span style="font-size: 17px; line-height: 25px; margin-top: 10px">Enter a GitHub repo link and choose a revision</span><span style="font-size: 14px; line-height: 20px; margin-top: auto; border-top: 1px solid #ffffff; padding-top: 12px">Web interface · HTML / CSS / JavaScript</span></span></div>
+<div style="position: absolute; left: 368px; top: 200px; width: 256px; height: 320px; box-sizing: border-box; padding: 24px 20px; display: flex; background: #6d28d9; color: #ffffff; border-radius: 20px"><span style="display: flex; flex-direction: column"><b style="font-family: 'Space Grotesk', sans-serif; font-size: 64px; line-height: 64px">2</b><b style="font-size: 20px; line-height: 26px; margin-top: 16px">Prepare the scan</b><span style="font-size: 17px; line-height: 25px; margin-top: 10px">Queue the job and download the exact commit</span><span style="font-size: 14px; line-height: 20px; margin-top: auto; border-top: 1px solid #ffffff; padding-top: 12px">FastAPI · Python worker · GitHub API · HTTPX</span></span></div>
+<div style="position: absolute; left: 672px; top: 200px; width: 256px; height: 320px; box-sizing: border-box; padding: 24px 20px; display: flex; background: #c2410c; color: #ffffff; border-radius: 20px"><span style="display: flex; flex-direction: column"><b style="font-family: 'Space Grotesk', sans-serif; font-size: 64px; line-height: 64px">3</b><b style="font-size: 20px; line-height: 26px; margin-top: 16px">Inspect the code</b><span style="font-size: 17px; line-height: 25px; margin-top: 10px">Run the selected scanners in restricted containers</span><span style="font-size: 14px; line-height: 20px; margin-top: auto; border-top: 1px solid #ffffff; padding-top: 12px">Docker · Language-compatible scanners</span></span></div>
+<div style="position: absolute; left: 976px; top: 200px; width: 256px; height: 320px; box-sizing: border-box; padding: 24px 20px; display: flex; background: #0f766e; color: #ffffff; border-radius: 20px"><span style="display: flex; flex-direction: column"><b style="font-family: 'Space Grotesk', sans-serif; font-size: 64px; line-height: 64px">4</b><b style="font-size: 20px; line-height: 26px; margin-top: 16px">Organize findings</b><span style="font-size: 17px; line-height: 25px; margin-top: 10px">Translate output, merge exact duplicates, retain evidence</span><span style="font-size: 14px; line-height: 20px; margin-top: auto; border-top: 1px solid #ffffff; padding-top: 12px">Python · XML / CSV / JSON parsers</span></span></div>
+<div style="position: absolute; left: 1280px; top: 200px; width: 256px; height: 320px; box-sizing: border-box; padding: 24px 20px; display: flex; background: #be185d; color: #ffffff; border-radius: 20px"><span style="display: flex; flex-direction: column"><b style="font-family: 'Space Grotesk', sans-serif; font-size: 64px; line-height: 64px">5</b><b style="font-size: 20px; line-height: 26px; margin-top: 16px">Review and export</b><span style="font-size: 17px; line-height: 25px; margin-top: 10px">Filter findings, record decisions, download reports</span><span style="font-size: 14px; line-height: 20px; margin-top: auto; border-top: 1px solid #ffffff; padding-top: 12px">Web interface · FastAPI · Text / CSV</span></span></div>
+
+<div style="position: absolute; left: 368px; top: 648px; width: 1168px; height: 104px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; background: #0f172a; color: #ffffff; border-radius: 20px; font-size: 17px; line-height: 28px"><span><b style="font-size: 20px">Saved data</b><br>SQLite: jobs, history, findings, reviews &nbsp;|&nbsp; Local files: raw scanner output</span></div>
+
+<div style="position: absolute; left: 508px; top: 576px; font-size: 14px; line-height: 16px; color: #334155">Save progress</div>
+<div style="position: absolute; left: 1116px; top: 576px; font-size: 14px; line-height: 16px; color: #334155">Save findings</div>
+<div style="position: absolute; left: 1264px; top: 576px; width: 100px; text-align: right; font-size: 14px; line-height: 16px; color: #334155">Read results</div>
+<div style="position: absolute; left: 1452px; top: 576px; font-size: 14px; line-height: 16px; color: #334155">Save reviews</div>
+</div>
+
+
+</body>
+</html>
