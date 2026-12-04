@@ -98,6 +98,25 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.create(subdirectory='../secret').status_code, 422)
         self.assertEqual(self.create(mode='custom', toolIds=[]).status_code, 400)
 
+    def test_proxy_public_origin_is_explicit_and_still_requires_authentication(self):
+        origin = 'https://flame.example.com'
+        with tempfile.TemporaryDirectory() as directory:
+            with TestClient(create_app(directory, start_worker=False, access_token='test-token', public_origin=origin)) as client:
+                headers = {**self.headers, 'Origin':origin, 'Host':'upstream.internal:3000'}
+                response = client.post('/api/scans', headers=headers, json={'repository':'owner/repo'})
+                self.assertEqual(response.status_code, 202)
+                self.assertEqual(client.get('/api/scans',headers={'Origin':origin}).status_code, 401)
+                for bad in ('https://flame.example.com.evil.test', 'http://flame.example.com', 'https://flame.example.com:444', 'null', 'https://user@flame.example.com', origin+'/path'):
+                    self.assertEqual(client.get('/api/scans',headers={**headers,'Origin':bad,'X-Forwarded-Host':bad,'Forwarded':'host=flame.example.com;proto=https'}).status_code,403)
+                self.assertEqual(client.get('/api/scans',headers={**self.headers,'Origin':'http://testserver'}).status_code,200)
+        # Supplying proxy headers alone must not enable an external origin.
+        self.assertEqual(self.client.get('/api/scans',headers={**self.headers,'Origin':origin,'X-Forwarded-Host':'flame.example.com'}).status_code,403)
+
+    def test_invalid_public_origins_fail_configuration(self):
+        for origin in ('*','https://*.example.com','https://example.com/app','https://user:password@example.com','https://example.com?x=1','https://example.com#fragment','https://example.com:bad','null'):
+            with self.subTest(origin=origin), self.assertRaises(ValueError):
+                create_app(self.temp.name, start_worker=False, public_origin=origin)
+
     def test_idempotency_cancellation_and_recovery(self):
         first = self.create().json()
         self.assertEqual(first['id'], self.create().json()['id'])

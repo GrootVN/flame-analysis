@@ -23,6 +23,20 @@ from .workflows import WORKFLOWS, coverage_for
 STATIC = Path(__file__).resolve().parent.parent / "static"
 
 
+def origin_key(value):
+    """Compare complete origins; never infer trust from forwarded headers."""
+    try:
+        parsed = urlsplit(value)
+        if (parsed.scheme not in {"http", "https"} or not parsed.hostname or "*" in parsed.hostname
+                or parsed.username is not None or parsed.password is not None
+                or parsed.path or parsed.query or parsed.fragment):
+            return None
+        port = parsed.port if parsed.port is not None else (443 if parsed.scheme == "https" else 80)
+        return (parsed.scheme, parsed.hostname.lower(), port)
+    except ValueError:
+        return None
+
+
 class ScanInput(BaseModel):
     repository: str = Field(max_length=200)
     revision: str = Field(default="", max_length=200, pattern=r"^[^\x00-\x1f]*$")
@@ -50,7 +64,11 @@ class ReviewInput(BaseModel):
     version: int = Field(ge=0)
 
 
-def create_app(directory=None, start_worker=True, access_token=None):
+def create_app(directory=None, start_worker=True, access_token=None, public_origin=None):
+    configured_origin = os.getenv("FLAME_PUBLIC_ORIGIN", "") if public_origin is None else public_origin
+    trusted_origin = origin_key(configured_origin.rstrip("/")) if configured_origin else None
+    if configured_origin and trusted_origin is None:
+        raise ValueError("FLAME_PUBLIC_ORIGIN must be one HTTP(S) origin without a path, credentials, query or fragment")
     store = Store(directory or os.getenv("FLAME_DATA_DIR", ".flame"))
     token = os.getenv("FLAME_ACCESS_TOKEN", "") if access_token is None else access_token
     worker = Worker(store)
@@ -78,7 +96,9 @@ def create_app(directory=None, start_worker=True, access_token=None):
     async def access(request: Request, call_next):
         if request.url.path.startswith("/api/"):
             origin = request.headers.get("origin")
-            if origin and urlsplit(origin).netloc != request.headers.get("host"):
+            origin_value = origin_key(origin) if origin else None
+            local_origin = origin_key(f'{request.url.scheme}://{request.headers.get("host", "")}')
+            if origin and (origin_value is None or origin_value not in {local_origin, trusted_origin}):
                 return JSONResponse({"detail": "Cross-origin API requests are not allowed"}, status_code=403)
             supplied = request.headers.get("authorization", "").removeprefix("Bearer ")
             if token and not hmac.compare_digest(supplied.encode(), token.encode()):

@@ -200,8 +200,9 @@ Finding queries are paginated with stable ordering. GitHub source links use the 
 | `FLAME_HOST` | `127.0.0.1` | Listen address |
 | `PORT` | `3000` | HTTP port |
 | `FLAME_ACCESS_TOKEN` | unset | Shared workspace bearer token |
+| `FLAME_PUBLIC_ORIGIN` | unset | Exact external HTTP(S) origin when a reverse proxy rewrites Host, e.g. `https://flame.example.com`; no wildcard or path |
 
-Use `python -m flame`, which refuses non-loopback binding without a token. An embedding deployment must enforce this requirement itself. For remote use, configure a token and TLS through an authenticated reverse proxy. Static UI files are public; configured token checks protect `/api/` routes. The browser stores its token in sessionStorage and sends it in Authorization headers; cross-origin API requests are rejected. Tokens should not appear in URLs, logs, artifacts, or version control.
+Use `python -m flame`, which refuses non-loopback binding without a token. An embedding deployment must enforce this requirement itself. For remote use, configure a token and TLS through an authenticated reverse proxy. If its public origin differs from the upstream Host, set `FLAME_PUBLIC_ORIGIN` to the exact browser-facing origin and restart. Only that explicitly configured origin and the direct request origin are accepted; `Forwarded`/`X-Forwarded-Host` do not grant trust. This does not enable wildcard CORS or bypass the token. Static UI files are public; configured token checks protect `/api/` routes. The browser stores its token in sessionStorage and sends it in Authorization headers. Tokens should not appear in URLs, logs, artifacts, or version control.
 
 All token holders share one owner's workspace. This is not a multi-tenant deployment. Linux/WSL2 is required for the filesystem lock; run one process per data directory.
 
@@ -228,7 +229,7 @@ python -m unittest discover -s tests -v
 node --check static/app.js
 ```
 
-Node.js is only needed for the syntax check. The regular suite runs 31 unit/API tests and skips eight optional real-container tests. After building the scanner image:
+Node.js is only needed for the syntax check. The regular suite runs 33 unit/API tests and skips eight optional real-container tests. After building the scanner image:
 
 ```bash
 FLAME_RUN_DOCKER_TESTS=1 python -m unittest discover -s tests -p test_containers.py -v
@@ -248,7 +249,7 @@ python tests/browser_workflows.py
 
 Set `CHROMIUM_PATH` for an existing browser executable, `FLAME_TEST_URL` for another server address, and `FLAME_ACCESS_TOKEN` for a protected test target. Screenshots/reports are written to `.flame/acceptance` by default (`FLAME_TEST_OUTPUT` overrides it). Tests create real scans/reviews and require network/Docker. The C/C++ test uses `david-a-wheeler/flawfinder`; the language and workflow tests use public repository fixtures. The deployment Dockerfile fixture is deliberately unsafe and must not be built/deployed.
 
-Verified implementation: 39 unit/API and real-container tests passed. Source browser flows pass for C/C++, Python and shell, including exact source links, reviews, CSV exports and repeat configuration; C/C++ also covers reload persistence, filtering and mobile layout. Credential/deployment browser flows also pass: exclusive tool selection, hidden source-language controls, scope/follow-up on reload and CSV export, repeated workflow settings, exact deployment source links and review, and explicit failure when deployment inputs are absent. Real-container tests include risky Kubernetes settings as well as Dockerfiles. The image reports Cppcheck 2.10, Flawfinder 2.0.19, Bandit 1.9.4, ShellCheck 0.9.0, Gitleaks 8.30.1 and Trivy 0.77.0. Findings vary with revisions and tool versions.
+Verified implementation: 41 unit/API and real-container tests passed. Source browser flows pass for C/C++, Python and shell, including exact source links, reviews, CSV exports and repeat configuration; C/C++ also covers reload persistence, filtering and mobile layout. Credential/deployment browser flows also pass: exclusive tool selection, hidden source-language controls, scope/follow-up on reload and CSV export, repeated workflow settings, exact deployment source links and review, and explicit failure when deployment inputs are absent. Real-container tests include risky Kubernetes settings as well as Dockerfiles. The image reports Cppcheck 2.10, Flawfinder 2.0.19, Bandit 1.9.4, ShellCheck 0.9.0, Gitleaks 8.30.1 and Trivy 0.77.0. Findings vary with revisions and tool versions.
 
 ## Roadmap
 
