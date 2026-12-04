@@ -1,6 +1,6 @@
 # FLAME repository analysis
 
-Check a public GitHub repository for possible code problems, review the findings in your browser, and download a report. Supports **C/C++, Python, and shell scripts**.
+Check a public GitHub repository for possible code problems, exposed credentials, or deployment-file mistakes. Review the findings in your browser and download a report. Source checks support **C/C++, Python, and shell scripts**; credentials and deployment files have separate workflows.
 
 [Install and open](#install-and-open) · [Run your first scan](#run-your-first-scan) · [Troubleshooting](#troubleshooting) · [Technical reference](docs/technical-reference.md)
 
@@ -69,11 +69,19 @@ Already cloned the repository? Run `git fetch origin`, `git switch feat/reposito
 
 1. Enter **`david-a-wheeler/flawfinder`** in GitHub repository.
 2. Click **Load revisions** and keep the default branch. Leave Directory empty to check the whole repository.
-3. Keep **C / C++ source** and the default scanners, then click **Start analysis**.
+3. Keep **Review source code**, **C / C++ source**, and the default scanners, then click **Start analysis**.
 4. Click a finding to read its evidence and open the exact source revision on GitHub.
 5. Save a review decision, or use **Export text / Export CSV** to download the results.
 
-For your own repository, choose the matching language. Default mode selects the appropriate tools; Advanced Options lets you choose a compatible subset. Scan mixed-language repositories once per language.
+For your own repository, first choose **What do you want to check?** Default mode selects tools for that workflow; Advanced Options lets you choose a compatible subset. Source checks also require a matching language. Scan mixed-language repositories once per language.
+
+| Your question | Workflow and tool | Important limit |
+| --- | --- | --- |
+| Does source contain known unsafe patterns? | Review source code; tools below | Static checks for the selected language, not complete application security analysis |
+| Does this version expose a credential? | Find exposed credentials; Gitleaks | Selected snapshot only; values are redacted; no history, push protection or credential verification |
+| Do deployment files contain risky settings? | Review deployment files; Trivy | Dockerfiles and Kubernetes manifests only; no dependency, built-image or live-environment assessment |
+
+Every saved result and exported report includes **scope limits and follow-up steps**. Check these before interpreting a result. Confirmed exposed credentials need provider-side revocation/rotation; deleting the source line alone does not resolve exposure.
 
 | Choose | Tools used | What they check |
 | --- | --- | --- |
@@ -82,6 +90,8 @@ For your own repository, choose the matching language. Default mode selects the 
 | Shell scripts | ShellCheck | Shell syntax, quoting, and scripting mistakes |
 
 These tools run locally with **no scanner subscription or API key**. They use your computer's resources. A finding is a warning to investigate, not proof of a vulnerability. A completed scan does not prove the code is problem-free. **Partial** means coverage is incomplete; inspect the execution messages and raw output.
+
+Deeper source analysis, dependency scanning, runtime/API testing, fuzzing and release-integrity checks appear under **Checks that need future integration**. They cannot be started until their required inputs and integrations exist. The [use-case decisions and backlog](docs/technical-reference.md#use-cases-and-integration-decisions) explain those gaps.
 
 ## Stop, restart, and update
 
@@ -117,11 +127,12 @@ Rebuilding installs new or updated scanners; restarting alone does not update an
 | `requirements.txt` is missing | Open the project folder and switch to `feat/repository-analysis`. |
 | A scanner is missing or Start analysis is disabled | Wait for scanner detection. If a tool is missing, rebuild the image and refresh the page. |
 | Port 3000 is occupied | Run `PORT=3001 python -m flame` and open `http://localhost:3001`. |
-| No supported source files found | Match the language and directory to the code: C/C++, Python `.py`, or shell `.sh` / `.bash` / `.ksh`. |
+| No supported input files found | Match the workflow and directory: supported source, files for credential discovery, or Dockerfile/Kubernetes candidates. |
+| No configuration inputs were assessed | No recognized supported resources were checked; this is not a clean assessment. |
 | Repository or revision unavailable | Check the name/revision. Private repositories are not supported. |
 | GitHub API rate limit reached | Wait for the public API limit to reset and retry. |
 | Scan is partial or failed | Read the execution messages and download raw scanner output for details. |
 
 ## For developers and administrators
 
-The [technical reference](docs/technical-reference.md) contains [overview and detailed architecture diagrams](docs/technical-reference.md#architecture), the actual API, scanner behavior and licenses, configuration, backups, tests, and planned improvements. Everything needed to start using FLAME is on this page.
+The [technical reference](docs/technical-reference.md) contains [architecture diagrams](docs/technical-reference.md#architecture), [use-case decisions and deferred integrations](docs/technical-reference.md#use-cases-and-integration-decisions), API details, scanner behavior and licenses, configuration, backups, and tests. Everything needed to start using FLAME is on this page.

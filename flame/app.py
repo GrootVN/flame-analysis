@@ -18,6 +18,7 @@ from .findings import export_report
 from .github import GitHub, repository_name, validate_scope
 from .store import Conflict, Store, TERMINAL, now
 from .worker import Worker
+from .workflows import WORKFLOWS, coverage_for
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 
@@ -26,9 +27,10 @@ class ScanInput(BaseModel):
     repository: str = Field(max_length=200)
     revision: str = Field(default="", max_length=200, pattern=r"^[^\x00-\x1f]*$")
     subdirectory: str = Field(default="", max_length=500)
-    language: Literal["cpp", "python", "shell"] = "cpp"
+    analysisType: Literal["source", "secrets", "iac"] = "source"
+    language: Literal["cpp", "python", "shell"] | None = "cpp"
     mode: Literal["default", "custom"] = "default"
-    toolIds: list[Literal["cppcheck", "flawfinder", "bandit", "shellcheck"]] = Field(default_factory=list, max_length=4)
+    toolIds: list[Literal["cppcheck", "flawfinder", "bandit", "shellcheck", "gitleaks", "trivy"]] = Field(default_factory=list, max_length=6)
     groupBy: Literal["file", "type"] = "file"
 
     @field_validator("repository")
@@ -115,8 +117,9 @@ def create_app(directory=None, start_worker=True, access_token=None):
         ready = len(installed) == len(runner.TOOLS)
         return {"tools": [{"id": key, **value, "available": key in installed} for key, value in runner.TOOLS.items()],
                 "languages": [{"id": key, "name": value["name"]} for key, value in runner.LANGUAGES.items()],
+                "workflows": [{"id": key, **value} for key, value in WORKFLOWS.items()],
                 "publicOnly": True, "javaAvailable": False,
-                "message": "Ready for C/C++, Python, and shell scans" if ready else "Some scanners are missing. Build the image: docker build -f scanners.Dockerfile -t flame-scanners:local ."}
+                "message": "Ready for source, snapshot secret, and Dockerfile/Kubernetes checks" if ready else "Some scanners are missing. Build the image: docker build -f scanners.Dockerfile -t flame-scanners:local ."}
 
     @app.get("/api/revisions")
     def revisions(repository: str):
@@ -128,12 +131,18 @@ def create_app(directory=None, start_worker=True, access_token=None):
 
     def effective(config):
         data = config.model_dump()
-        compatible = [key for key, tool in runner.TOOLS.items() if tool["language"] == config.language]
+        if config.analysisType == "source" and config.language is None:
+            raise ValueError("Select a source language")
+        compatible = [key for key, tool in runner.TOOLS.items() if tool["analysisType"] == config.analysisType
+                      and (config.analysisType != "source" or tool["language"] == config.language)]
         data["toolIds"] = compatible if config.mode == "default" else sorted(set(config.toolIds))
         if not data["toolIds"]:
             raise ValueError("Select at least one scanner")
         if not set(data["toolIds"]).issubset(compatible):
-            raise ValueError("Selected scanners are incompatible with the source language")
+            raise ValueError("Selected scanners are incompatible with the requested workflow or source language")
+        if config.analysisType != "source":
+            data["language"] = None
+        data["coverage"] = coverage_for(config.analysisType)
         return data
 
     @app.post("/api/validate")
@@ -141,7 +150,10 @@ def create_app(directory=None, start_worker=True, access_token=None):
         data = effective(config)
         github = GitHub()
         try:
-            return {**data, **github.resolve(data["repository"], data["revision"]), "scannerAvailable": bool(runner.image_id())}
+            image = runner.image_id()
+            installed = runner.available_tools(image) if image else set()
+            return {**data, **github.resolve(data["repository"], data["revision"]),
+                    "scannerAvailable": all(tool in installed for tool in data["toolIds"])}
         finally:
             github.close()
 

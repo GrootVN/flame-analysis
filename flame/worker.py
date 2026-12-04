@@ -6,6 +6,7 @@ from . import runner
 from .findings import consolidate, parse_output
 from .github import GitHub
 from .store import TERMINAL
+from .workflows import WORKFLOWS, coverage_for, eligible_files
 
 class Worker:
     def __init__(self, store):
@@ -64,11 +65,12 @@ class Worker:
             if not selected.is_dir():
                 raise ValueError("Selected directory does not exist in this revision")
             language = scan.get("language", "cpp")
-            extensions = runner.LANGUAGES[language]["extensions"]
-            files = [p for p in selected.rglob("*") if p.is_file() and p.suffix.lower() in extensions]
+            analysis_type = scan.get("analysisType", "source")
+            files = eligible_files(selected, analysis_type, language, runner.LANGUAGES)
             if not files:
-                raise ValueError(f'No supported {runner.LANGUAGES[language]["name"]} source files found in the selected directory')
-            self.store.update(scan_id, lambda doc: doc.update(eligibleFiles=len(files)))
+                label = runner.LANGUAGES[language]["name"] if analysis_type == "source" else WORKFLOWS[analysis_type]["name"]
+                raise ValueError(f'No supported input files found for {label} in the selected directory')
+            self.store.update(scan_id, lambda doc: doc.update(eligibleFiles=len(files), coverage=coverage_for(analysis_type)))
             resolved_image = runner.image_id()
             if not resolved_image:
                 raise ValueError("Scanner image unavailable. Build scanners.Dockerfile before starting scans.")
@@ -92,9 +94,13 @@ class Worker:
                     parsed = parse_output(tool, raw)
                     observations.extend(parsed.observations)
                     run.update(state="partial" if parsed.errors else "completed", observations=len(parsed.observations))
+                    if parsed.assessed_files is not None:
+                        run["assessedFiles"] = parsed.assessed_files
+                        if parsed.assessed_files == 0:
+                            run["state"] = "failed"
                     if parsed.errors:
                         run["coverageErrors"] = parsed.errors
-                        run["error"] = "Some files could not be processed. Inspect raw output for details."
+                        run["error"] = "No supported configuration inputs were assessed." if parsed.assessed_files == 0 else "Some files could not be processed. Inspect captured output for details."
                 except InterruptedError:
                     run.update(state="cancelled")
                     raise

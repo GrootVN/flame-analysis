@@ -64,6 +64,46 @@ class ContainerTests(unittest.TestCase):
         self.write_source('.shellcheckrc', 'disable=SC2086\n')
         self.assertTrue(any(o['rule'] == 'SC2086' for o in self.run_tool('shellcheck').observations))
 
+    def test_gitleaks_redacts_values_and_ignores_repository_config(self):
+        secret = 'ghp_' + 'aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5'
+        self.write_source('config.env', 'GITHUB_TOKEN=' + secret + '\n')
+        self.write_source('.gitleaks.toml', '[allowlist]\npaths = [".*"]\n')
+        parsed = self.run_tool('gitleaks')
+        self.assertTrue(parsed.observations)
+        self.assertFalse(parsed.errors)
+        self.assertNotIn(secret, __import__('json').dumps(parsed.observations))
+        for stream in ('stdout','stderr'):
+            self.assertNotIn(secret, (self.artifacts / ('gitleaks.' + stream)).read_text())
+        self.write_source('config.env', 'APP_NAME=example\n')
+        clean = self.run_tool('gitleaks')
+        self.assertFalse(clean.observations); self.assertFalse(clean.errors)
+
+    def test_trivy_offline_checks_and_no_applicable_inputs(self):
+        self.write_source('Dockerfile', 'FROM alpine:latest\nUSER root\n')
+        # A repository must not be able to suppress findings through CLI configuration.
+        self.write_source('trivy.yaml', 'severity: [UNKNOWN]\n')
+        parsed = self.run_tool('trivy')
+        self.assertTrue(parsed.observations)
+        self.assertFalse(parsed.errors)
+        self.assertEqual(parsed.assessed_files, 1)
+        (self.source/'Dockerfile').unlink()
+        (self.source/'trivy.yaml').unlink()
+        self.write_source('notes.yaml', 'ordinary: configuration\n')
+        empty = self.run_tool('trivy')
+        self.assertEqual(empty.assessed_files, 0)
+        self.assertTrue(empty.errors)
+
+    def test_config_scope_paths_and_silently_skipped_malformed_manifests(self):
+        nested = self.source / 'deploy'; nested.mkdir(); nested.chmod(0o755)
+        for name,content in [('Dockerfile','FROM alpine:latest\nUSER root\n'), ('bad.yaml','apiVersion: v1\nkind: Pod\nmetadata: [\n')]:
+            path = nested/name; path.write_text(content); path.chmod(0o644)
+        raw = runner.execute('acceptance','trivy',self.source,'deploy',self.artifacts,lambda:False,resolved_image=self.image)
+        parsed = parse_output('trivy',raw)
+        self.assertTrue(parsed.observations)
+        self.assertEqual(parsed.observations[0]['path'],'deploy/Dockerfile')
+        self.assertTrue(parsed.errors)
+        self.assertTrue(any('bad.yaml' in error.get('file','') for error in parsed.errors))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -59,9 +59,10 @@ def parse_flawfinder(output):
 
 class ParsedOutput:
     """A scanner may produce usable findings and explicitly report coverage errors."""
-    def __init__(self, observations, errors=()):
+    def __init__(self, observations, errors=(), assessed_files=None):
         self.observations = observations
         self.errors = errors
+        self.assessed_files = assessed_files
 
 
 def parse_bandit(output):
@@ -93,8 +94,64 @@ def parse_shellcheck(output):
     return ParsedOutput(observations, data["errors"])
 
 
+def parse_gitleaks(output):
+    data = json.loads(output)
+    if not isinstance(data, dict) or data.get("redacted") is not True or not isinstance(data.get("results"), list) or not isinstance(data.get("errors"), list):
+        raise ValueError("Unsupported redacted Gitleaks output")
+    observations = []
+    for row in data["results"]:
+        # Defense in depth: never retain unknown fields from a secret detector report.
+        safe = {"RuleID": row["RuleID"], "File": row["File"], "StartLine": int(row["StartLine"]),
+                "EndLine": int(row.get("EndLine", row["StartLine"])), "Secret": "REDACTED", "Match": "REDACTED"}
+        observations.append({"tool": "gitleaks", "rule": safe["RuleID"], "path": source_path(safe["File"]),
+            "line": safe["StartLine"] or None, "severity": "unverified", "category": "credential-exposure",
+            "message": "Potential credential in this snapshot. Value redacted; validate exposure and revoke or rotate confirmed credentials.",
+            "original": safe})
+    return ParsedOutput(observations, data["errors"])
+
+
+def parse_trivy(output):
+    data = json.loads(output)
+    if not isinstance(data, dict):
+        raise ValueError("Unsupported Trivy configuration output")
+    diagnostics = data.get("errors", [])
+    if "report" in data:
+        data = data["report"]
+    results = data.get("Results") if isinstance(data, dict) else None
+    if results is None:
+        results = []
+    if not isinstance(diagnostics, list) or not isinstance(data, dict) or data.get("SchemaVersion") != 2 or not isinstance(results, list):
+        raise ValueError("Unsupported Trivy configuration output")
+    observations, errors, assessed = [], list(diagnostics), 0
+    for result in results:
+        if result.get("Class") != "config":
+            continue
+        summary = result.get("MisconfSummary") or {}
+        checks = sum(int(summary.get(key, 0)) for key in ("Successes", "Failures", "Exceptions"))
+        if checks:
+            assessed += 1
+        if int(summary.get("Exceptions", 0)):
+            errors.append({"file": result.get("Target"), "reason": "Configuration checks reported exceptions"})
+        for row in result.get("Misconfigurations") or []:
+            status = row.get("Status", "FAIL")
+            if status in {"PASS", "SUCCESS"}:
+                continue
+            if status not in {"FAIL", "FAILURE"}:
+                errors.append({"file": result.get("Target"), "reason": "A configuration check could not be assessed"})
+                continue
+            location = row.get("CauseMetadata") or {}
+            observations.append({"tool": "trivy", "rule": row.get("AVDID") or row["ID"],
+                "path": source_path(result["Target"]), "line": int(location.get("StartLine", 0)) or None,
+                "severity": row.get("Severity", "UNKNOWN"), "message": row.get("Message") or row.get("Title", "Configuration finding"),
+                "category": result.get("Type", "configuration"), "original": row})
+    if not assessed:
+        errors.append({"reason": "No supported Dockerfile or Kubernetes resources were assessed; this is not a clean assessment."})
+    return ParsedOutput(observations, errors, assessed_files=assessed)
+
+
 def parse_output(tool, output):
-    parsers = {"cppcheck": parse_cppcheck, "flawfinder": parse_flawfinder, "bandit": parse_bandit, "shellcheck": parse_shellcheck}
+    parsers = {"cppcheck": parse_cppcheck, "flawfinder": parse_flawfinder, "bandit": parse_bandit,
+               "shellcheck": parse_shellcheck, "gitleaks": parse_gitleaks, "trivy": parse_trivy}
     parsed = parsers[tool](output)
     return parsed if isinstance(parsed, ParsedOutput) else ParsedOutput(parsed)
 
@@ -131,6 +188,10 @@ def export_report(scan, format):
         "generatedFromUpdatedAt": scan["updatedAt"], "tools": json.dumps(scan.get("toolRuns", [])),
         "warnings": " | ".join(scan.get("warnings", [])),
     }
+    from .workflows import coverage_for
+    coverage = scan.get("coverage") or coverage_for(scan.get("analysisType", "source"))
+    metadata.update(analysisType=scan.get("analysisType", "source"), scope=coverage["scope"],
+                    limitations=" | ".join(coverage["limitations"]), nextSteps=" | ".join(coverage["nextSteps"]))
     if format == "text":
         lines = ["FLAME ANALYSIS REPORT", *(f"{k}: {v}" for k, v in metadata.items()), ""]
         for finding in findings:
@@ -139,8 +200,9 @@ def export_report(scan, format):
         return "\n".join(lines)
     stream = io.StringIO(newline="")
     writer = csv.writer(stream)
-    writer.writerow(["record", "repository", "commit", "outcome", "path", "line", "rule", "severity", "message", "tools", "review", "note"])
-    writer.writerow([spreadsheet_cell(v) for v in ["summary", metadata["repository"], metadata["commit"], metadata["outcome"], "", "", "", "", metadata["warnings"], metadata["tools"], "", metadata["generatedFromUpdatedAt"]]])
+    context = [metadata[key] for key in ("analysisType", "scope", "limitations", "nextSteps")]
+    writer.writerow(["record", "repository", "commit", "outcome", "path", "line", "rule", "severity", "message", "tools", "review", "note", "analysis_type", "scope", "limitations", "next_steps"])
+    writer.writerow([spreadsheet_cell(v) for v in ["summary", metadata["repository"], metadata["commit"], metadata["outcome"], "", "", "", "", metadata["warnings"], metadata["tools"], "", metadata["generatedFromUpdatedAt"], *context]])
     for f in findings:
-        writer.writerow([spreadsheet_cell(v) for v in ["finding", metadata["repository"], metadata["commit"], metadata["outcome"], f["path"], f["line"], f["rule"], f["severity"], f["message"], ",".join(sorted({o["tool"] for o in f["observations"]})), f["review"]["status"], f["review"]["note"]]])
+        writer.writerow([spreadsheet_cell(v) for v in ["finding", metadata["repository"], metadata["commit"], metadata["outcome"], f["path"], f["line"], f["rule"], f["severity"], f["message"], ",".join(sorted({o["tool"] for o in f["observations"]})), f["review"]["status"], f["review"]["note"], *context]])
     return stream.getvalue()

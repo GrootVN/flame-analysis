@@ -6,10 +6,12 @@ import time
 
 IMAGE = os.getenv("FLAME_SCANNER_IMAGE", "flame-scanners:local")
 TOOLS = {
-    "cppcheck": {"name": "Cppcheck", "language": "cpp", "parserVersion": "xml-v2-1"},
-    "flawfinder": {"name": "Flawfinder", "language": "cpp", "parserVersion": "csv-1"},
-    "bandit": {"name": "Bandit", "language": "python", "parserVersion": "json-1"},
-    "shellcheck": {"name": "ShellCheck", "language": "shell", "parserVersion": "json-wrapper-1"},
+    "cppcheck": {"name": "Cppcheck", "analysisType": "source", "language": "cpp", "parserVersion": "xml-v2-1"},
+    "flawfinder": {"name": "Flawfinder", "analysisType": "source", "language": "cpp", "parserVersion": "csv-1"},
+    "bandit": {"name": "Bandit", "analysisType": "source", "language": "python", "parserVersion": "json-1"},
+    "shellcheck": {"name": "ShellCheck", "analysisType": "source", "language": "shell", "parserVersion": "json-wrapper-1"},
+    "gitleaks": {"name": "Gitleaks", "analysisType": "secrets", "language": None, "parserVersion": "redacted-json-1"},
+    "trivy": {"name": "Trivy configuration", "analysisType": "iac", "language": None, "parserVersion": "misconfig-json-1"},
 }
 LANGUAGES = {
     "cpp": {"name": "C / C++", "extensions": {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hxx", ".hh"}},
@@ -38,7 +40,7 @@ def available_tools(resolved_image):
         result = docker("run", "--rm", "--network=none", "--read-only", "--user", "65534:65534",
                         "--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory=128m", "--pids-limit=32",
                         resolved_image, "sh", "-c",
-                        'for tool in cppcheck flawfinder bandit shellcheck; do if command -v "$tool" >/dev/null; then echo "$tool"; fi; done')
+                        'for tool in cppcheck flawfinder bandit shellcheck gitleaks trivy; do if command -v "$tool" >/dev/null; then echo "$tool"; fi; done')
         if result.returncode:
             raise ValueError("Could not inspect scanner image capabilities")
         return frozenset(result.stdout.split()) & TOOLS.keys()
@@ -67,6 +69,10 @@ def execute(scan_id, tool, source, scope, artifact_directory, cancelled, timeout
         command = ["bandit", "--recursive", "--format", "json", "--ignore-nosec", "--ini", "/opt/flame/bandit.ini", "--exit-zero", target]
     elif tool == "shellcheck":
         command = ["python3", "/opt/flame/shellcheck_scan.py", target]
+    elif tool == "gitleaks":
+        command = ["python3", "/opt/flame/gitleaks_scan.py", target]
+    elif tool == "trivy":
+        command = ["python3", "/opt/flame/trivy_scan.py", target]
     else:
         raise ValueError("Unsupported scanner")
     common = ["docker", "run", "--rm", "--name", name, "--network=none", "--read-only", "--user", "65534:65534",
@@ -116,7 +122,7 @@ def execute(scan_id, tool, source, scope, artifact_directory, cancelled, timeout
 def versions(resolved_image):
     result = docker("run", "--rm", "--network=none", "--read-only", "--user", "65534:65534", "--cap-drop=ALL",
                     "--security-opt=no-new-privileges", "--memory=128m", "--pids-limit=32", resolved_image,
-                    "sh", "-c", 'for tool in cppcheck flawfinder bandit shellcheck; do if command -v "$tool" >/dev/null; then echo "$tool:"; "$tool" --version || exit; fi; done')
+                    "sh", "-c", 'for tool in cppcheck flawfinder bandit shellcheck gitleaks trivy; do if command -v "$tool" >/dev/null; then echo "$tool:"; "$tool" --version || exit; fi; done')
     if result.returncode:
         raise ValueError("Could not inspect scanner versions")
     return result.stdout.strip()

@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id);
 const terminal = new Set(['completed', 'partial', 'failed', 'cancelled']);
 let token = sessionStorage.getItem('flame-token') || '';
-let tools = [], active = null, selected = null, offset = 0, total = 0, historyOffset = 0;
+let tools = [], workflows = [], active = null, selected = null, offset = 0, total = 0, historyOffset = 0;
 let events = [], eventAfter = 0, polling = false, filterTimer, requestKey = null, requestPayload = '';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -42,7 +42,11 @@ $('advanced-tab').onclick = () => tab(true);
 function renderTools(reset = false) {
   const custom = $('mode').value === 'custom';
   const previous = new Set([...document.querySelectorAll('[name=tool]:checked')].map(x => x.value));
-  const compatible = tools.filter(t => t.language === $('language').value);
+  const analysisType = $('analysis-type').value;
+  const compatible = tools.filter(t => (t.analysisType || 'source') === analysisType && (analysisType !== 'source' || t.language === $('language').value));
+  $('language-field').hidden = analysisType !== 'source';
+  const workflow = workflows.find(w => w.id === analysisType);
+  $('workflow-help').textContent = [workflow?.description, ...(workflow?.limitations || [])].filter(Boolean).join(' ');
   $('tool-options').innerHTML = compatible.map(t => `<label><input name="tool" type="checkbox" value="${esc(t.id)}" ${!custom || reset || previous.has(t.id) ? 'checked' : ''} ${!custom || !t.available ? 'disabled' : ''}>${esc(t.name)}<small>${t.available ? 'Available' : 'Rebuild image'}</small></label>`).join('');
   selectionSummary();
 }
@@ -55,6 +59,7 @@ function selectionSummary() {
 }
 $('mode').onchange = () => renderTools();
 $('language').onchange = () => renderTools(true);
+$('analysis-type').onchange = () => renderTools(true);
 $('tool-options').onchange = selectionSummary;
 
 async function history(append = false) {
@@ -65,7 +70,7 @@ async function history(append = false) {
   for (const scan of data.items) {
     const button = document.createElement('button');
     button.className = active?.id === scan.id ? 'selected' : '';
-    button.innerHTML = `${esc(scan.repository)}<small>${esc(scan.state)} · ${new Date(scan.createdAt).toLocaleDateString()}</small>`;
+    button.innerHTML = `${esc(scan.repository)}<small>${esc(scan.state)} · ${esc(scan.analysisType || 'source')} · ${new Date(scan.createdAt).toLocaleDateString()}</small>`;
     button.onclick = () => action(() => openScan(scan.id));
     $('history').append(button);
   }
@@ -100,7 +105,7 @@ $('scan-form').onsubmit = event => {
   if (!$('scan-form').checkValidity()) { tab(false); $('scan-form').reportValidity(); return; }
   action(async () => {
     const data = {repository: $('repository').value.trim(), revision: $('revision').value.trim(), subdirectory: $('subdirectory').value.trim(),
-      language: $('language').value, mode: $('mode').value, toolIds: [...document.querySelectorAll('[name=tool]:checked')].map(x => x.value), groupBy: $('group-by').value};
+      analysisType: $('analysis-type').value, language: $('language').value, mode: $('mode').value, toolIds: [...document.querySelectorAll('[name=tool]:checked')].map(x => x.value), groupBy: $('group-by').value};
     const serialized = JSON.stringify(data);
     if (!requestKey || serialized !== requestPayload) { requestKey = crypto.randomUUID(); requestPayload = serialized; }
     $('run').disabled = true; notice('Submitting analysis…');
@@ -128,6 +133,14 @@ function renderScan() {
   const scan = active, done = terminal.has(scan.state);
   $('scan-title').textContent = scan.repository;
   $('scan-meta').textContent = `${scan.revision || 'Default branch'} · ${scan.commit ? scan.commit.slice(0, 12) : 'Resolving commit'} · ${scan.subdirectory || 'Entire repository'}`;
+  const workflow = workflows.find(w => w.id === (scan.analysisType || 'source'));
+  const coverage = scan.coverage || {scope: workflow?.description, limitations: workflow?.limitations || [], nextSteps: workflow?.nextSteps || []};
+  $('coverage-title').textContent = `${workflow?.name || 'Source review'} — scope and follow-up`;
+  $('coverage-scope').textContent = coverage.scope || '';
+  $('coverage-notes').replaceChildren();
+  for (const note of [...(coverage.limitations || []), ...(coverage.nextSteps || [])]) {
+    const li = document.createElement('li'); li.textContent = note; $('coverage-notes').append(li);
+  }
   $('scan-state').textContent = scan.state;
   $('file-count').textContent = scan.eligibleFiles ?? '—';
   $('finding-count').textContent = scan.findingCount ?? '—';
@@ -135,7 +148,7 @@ function renderScan() {
   $('cancel').hidden = done; $('cancel').disabled = scan.state === 'cancelling';
   $('tool-runs').innerHTML = scan.toolIds.map(id => {
     const run = scan.toolRuns.find(t => t.tool === id);
-    return `<div class="tool-run"><span>${esc(tools.find(t => t.id === id)?.name || id)}</span><span class="badge ${esc(run?.state || '')}">${esc(run?.state || (done ? 'not run' : 'waiting'))}</span></div>${run?.error ? `<p class="warning">${esc(run.error)}</p>` : ''}`;
+    return `<div class="tool-run"><span>${esc(tools.find(t => t.id === id)?.name || id)}${run?.assessedFiles !== undefined ? ` · ${esc(run.assessedFiles)} configuration files assessed` : ''}</span><span class="badge ${esc(run?.state || '')}">${esc(run?.state || (done ? 'not run' : 'waiting'))}</span></div>${run?.error ? `<p class="warning">${esc(run.error)}</p>` : ''}`;
   }).join('');
   $('warnings').hidden = !scan.warnings.length; $('warnings').textContent = scan.warnings.join(' ');
   $('versions').textContent = scan.scannerVersions ? `Versions: ${scan.scannerVersions.replaceAll('\n', ' · ')} / ${scan.scannerImage.slice(0, 19)}` : '';
@@ -217,6 +230,7 @@ $('repeat').onclick = () => {
   const scan = active; newScan();
   for (const [id, key] of [['repository','repository'], ['revision','revision'], ['subdirectory','subdirectory'], ['group-by','groupBy'], ['mode','mode']]) $(id).value = scan[key];
   $('language').value = scan.language || 'cpp';
+  $('analysis-type').value = scan.analysisType || 'source';
   renderTools(); document.querySelectorAll('[name=tool]').forEach(x => x.checked = scan.toolIds.includes(x.value)); selectionSummary(); tab(false);
 };
 
@@ -238,8 +252,12 @@ async function refresh() {
 }
 
 async function boot() {
-  const data = await api('/tools'); tools = data.tools;
+  const data = await api('/tools'); tools = data.tools; workflows = data.workflows || [];
   $('auth').hidden = true; $('setup').hidden = false; $('tool-health').textContent = data.message;
+  $('integration-gaps').replaceChildren();
+  for (const workflow of workflows.filter(w => !w.available)) {
+    const li = document.createElement('li'); li.textContent = `${workflow.name}: ${workflow.description}`; $('integration-gaps').append(li);
+  }
   renderTools(); await history();
   const id = location.hash.slice(1);
   if (/^[a-f0-9]{32}$/.test(id)) await openScan(id);
