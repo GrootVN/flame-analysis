@@ -32,18 +32,22 @@ with sync_playwright() as p:
         expect(page.locator('[name=tool]')).to_have_count(1)
         expect(page.locator('[name=tool]')).to_have_value(tool)
         page.get_by_role('button', name='Start analysis').click()
+        expect(page.locator('#scan-view')).to_be_visible()
         expect(page.locator('#scan-state')).to_have_text('completed', timeout=150000)
         expect(page.locator('#coverage-notes')).to_contain_text(limitation)
         if kind == 'iac':
             expect(page.locator('.finding-button').first).to_be_visible()
             page.locator('.finding-button').first.click()
-            expect(page.locator('#source-link')).to_have_attribute('href', re.compile(r'/blob/[0-9a-f]{40}/tests/fixtures/scanners/deployment/Dockerfile#L'))
+            # Missing-instruction checks apply to the whole file and have no line anchor.
+            expect(page.locator('#source-link')).to_have_attribute('href', re.compile(r'/blob/[0-9a-f]{40}/tests/fixtures/scanners/deployment/Dockerfile(?:#L\d+)?$'))
             page.locator('#review-status').select_option('confirmed')
             page.get_by_role('button', name='Save review').click()
             expect(page.locator('#finding-dialog')).not_to_be_visible()
         else:
             expect(page.locator('#finding-count')).to_have_text('0')
         page.reload()
+        expect(page.locator('#scan-view')).to_be_visible()
+        expect(page.locator('#scan-state')).to_have_text('completed', timeout=150000)
         expect(page.locator('#coverage-notes')).to_contain_text(limitation)
         with page.expect_download() as download:
             page.get_by_role('button', name='Export CSV').click()
@@ -59,6 +63,7 @@ with sync_playwright() as p:
     page.locator('#analysis-type').select_option('iac')
     page.locator('#subdirectory').fill('tests/fixtures/scanners/python')
     page.get_by_role('button', name='Start analysis').click()
+    expect(page.locator('#scan-view')).to_be_visible()
     expect(page.locator('#scan-state')).to_have_text('failed', timeout=90000)
     expect(page.locator('#warnings')).to_contain_text('No supported input files')
     assert not errors, errors

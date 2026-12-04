@@ -92,6 +92,11 @@ class ContainerTests(unittest.TestCase):
         empty = self.run_tool('trivy')
         self.assertEqual(empty.assessed_files, 0)
         self.assertTrue(empty.errors)
+        self.write_source('pod.yaml', 'apiVersion: v1\nkind: Pod\nmetadata:\n  name: unsafe-fixture\nspec:\n  containers:\n    - name: app\n      image: nginx:latest\n      securityContext:\n        privileged: true\n')
+        kubernetes = self.run_tool('trivy')
+        self.assertEqual(kubernetes.assessed_files, 1)
+        self.assertFalse(kubernetes.errors)
+        self.assertTrue(any(o['path'] == 'pod.yaml' and o['category'] == 'kubernetes' for o in kubernetes.observations))
 
     def test_config_scope_paths_and_silently_skipped_malformed_manifests(self):
         nested = self.source / 'deploy'; nested.mkdir(); nested.chmod(0o755)
