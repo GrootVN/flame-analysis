@@ -42,10 +42,21 @@ WORKFLOWS = {
 }
 
 
+def selected_checks(scan):
+    return scan.get("analysisTypes") or [scan.get("analysisType", "source")]
+
+
 def coverage_for(analysis_type):
-    workflow = WORKFLOWS[analysis_type]
-    return {"scope": workflow["description"], "limitations": list(workflow.get("limitations", [])),
-            "nextSteps": list(workflow.get("nextSteps", []))}
+    types = [analysis_type] if isinstance(analysis_type, str) else analysis_type
+    multiple = len(types) > 1
+    checks = [{"id": key, "name": WORKFLOWS[key]["name"],
+               "scope": WORKFLOWS[key]["description"],
+               "limitations": list(WORKFLOWS[key].get("limitations", [])),
+               "nextSteps": list(WORKFLOWS[key].get("nextSteps", []))} for key in types]
+    return {"scope": " ".join(check["scope"] for check in checks),
+            "limitations": [(check["name"] + ": " if multiple else "") + note for check in checks for note in check["limitations"]],
+            "nextSteps": [(check["name"] + ": " if multiple else "") + note for check in checks for note in check["nextSteps"]],
+            "checks": checks}
 
 
 def eligible_files(directory, analysis_type, language, languages):

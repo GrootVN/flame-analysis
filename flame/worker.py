@@ -6,7 +6,7 @@ from . import runner
 from .findings import consolidate, parse_output
 from .github import GitHub
 from .store import TERMINAL
-from .workflows import WORKFLOWS, coverage_for, eligible_files
+from .workflows import WORKFLOWS, coverage_for, eligible_files, selected_checks
 
 class Worker:
     def __init__(self, store):
@@ -54,6 +54,26 @@ class Worker:
         artifacts = self.store.directory / "artifacts" / scan_id
         github = GitHub()
         tool_runs = []
+        types = selected_checks(scan)
+        files_by_check = {}
+
+        def save_runs():
+            checks = []
+            for kind in types:
+                ids = [tool for tool in scan["toolIds"] if runner.TOOLS[tool]["analysisType"] == kind]
+                runs = [run for run in tool_runs if run["tool"] in ids]
+                states = [run["state"] for run in runs]
+                state = "waiting"
+                if "running" in states or (states and len(runs) < len(ids)):
+                    state = "running"
+                elif states:
+                    state = ("completed" if all(s == "completed" for s in states) else
+                             "cancelled" if "cancelled" in states else
+                             "partial" if any(s in {"completed", "partial"} for s in states) else "failed")
+                checks.append({"analysisType": kind, "state": state, "toolIds": ids,
+                               "eligibleFiles": len(files_by_check.get(kind, []))})
+            self.store.update(scan_id, lambda doc: doc.update(toolRuns=tool_runs, checkRuns=checks))
+
         try:
             workspace.mkdir(parents=True)
             artifacts.mkdir(parents=True)
@@ -65,12 +85,19 @@ class Worker:
             if not selected.is_dir():
                 raise ValueError("Selected directory does not exist in this revision")
             language = scan.get("language", "cpp")
-            analysis_type = scan.get("analysisType", "source")
-            files = eligible_files(selected, analysis_type, language, runner.LANGUAGES)
+            files_by_check = {kind: eligible_files(selected, kind, language, runner.LANGUAGES) for kind in types}
+            files = set().union(*(set(paths) for paths in files_by_check.values()))
             if not files:
-                label = runner.LANGUAGES[language]["name"] if analysis_type == "source" else WORKFLOWS[analysis_type]["name"]
+                label = ", ".join(WORKFLOWS[kind]["name"] for kind in types)
+                tool_runs.extend({"tool": tool, "analysisType": runner.TOOLS[tool]["analysisType"], "state": "failed",
+                                  "eligibleFiles": 0, "artifactsAvailable": False,
+                                  "error": "No supported input files found for this check in the selected directory"}
+                                 for tool in scan["toolIds"])
+                self.store.update(scan_id, lambda doc: doc.update(eligibleFiles=0, coverage=coverage_for(types)))
+                save_runs()
                 raise ValueError(f'No supported input files found for {label} in the selected directory')
-            self.store.update(scan_id, lambda doc: doc.update(eligibleFiles=len(files), coverage=coverage_for(analysis_type)))
+            self.store.update(scan_id, lambda doc: doc.update(eligibleFiles=len(files), coverage=coverage_for(types)))
+            save_runs()
             resolved_image = runner.image_id()
             if not resolved_image:
                 raise ValueError("Scanner image unavailable. Build scanners.Dockerfile before starting scans.")
@@ -82,11 +109,15 @@ class Worker:
             for tool in scan["toolIds"]:
                 if self.cancelled(scan_id):
                     raise InterruptedError("Scan cancelled")
-                run = {"tool": tool, "state": "running", "parserVersion": runner.TOOLS[tool]["parserVersion"]}
+                kind = runner.TOOLS[tool]["analysisType"]
+                run = {"tool": tool, "analysisType": kind, "state": "running", "parserVersion": runner.TOOLS[tool]["parserVersion"],
+                       "eligibleFiles": len(files_by_check[kind]), "artifactsAvailable": False}
                 tool_runs.append(run)
-                self.store.update(scan_id, lambda doc: doc.update(toolRuns=tool_runs))
+                save_runs()
                 self.store.event(scan_id, "tool", f"Running {tool}")
                 try:
+                    if not files_by_check[kind]:
+                        raise ValueError(f'No supported input files found for {WORKFLOWS[kind]["name"]} in the selected directory')
                     if tool not in installed:
                         raise ValueError("Scanner missing from the image. Rebuild scanners.Dockerfile.")
                     raw = runner.execute(scan_id, tool, source, scan["subdirectory"], artifacts,
@@ -107,7 +138,8 @@ class Worker:
                 except Exception as error:
                     run.update(state="failed", error=str(error))
                 finally:
-                    self.store.update(scan_id, lambda doc: doc.update(toolRuns=tool_runs))
+                    run["artifactsAvailable"] = any((artifacts / f"{tool}.{stream}").is_file() for stream in ("stdout", "stderr"))
+                    save_runs()
                     self.store.event(scan_id, "tool", f'{tool}: {run["state"]}')
             self.state(scan_id, "processing")
             findings = consolidate(observations)

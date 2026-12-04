@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 import threading
 import uuid
+from .workflows import selected_checks
 
 TERMINAL = {"completed", "partial", "failed", "cancelled"}
 
@@ -16,6 +17,13 @@ def now():
 
 class Conflict(Exception):
     pass
+
+
+def request_identity(config):
+    # Coverage is generated metadata. Preserve retries of pre-multicheck requests.
+    identity = {key: value for key, value in config.items() if key not in {"coverage", "analysisType", "analysisTypes"}}
+    identity["analysisTypes"] = sorted(set(selected_checks(config)))
+    return identity
 
 
 class Store:
@@ -51,7 +59,7 @@ class Store:
         with self.transaction() as db:
             old = db.execute("SELECT payload, document FROM scans WHERE key=?", (key,)).fetchone()
             if old:
-                if old["payload"] != payload:
+                if request_identity(json.loads(old["payload"])) != request_identity(config):
                     raise Conflict("Idempotency key was already used for a different configuration")
                 return json.loads(old["document"])
             document = {**config, "id": uuid.uuid4().hex, "state": "queued", "createdAt": now(),

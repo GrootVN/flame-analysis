@@ -112,8 +112,98 @@ class WorkflowApiTests(unittest.TestCase):
         self.assertIn('limitations', csv)
         self.assertIn('snapshot', csv)
 
+    def test_combined_checks_have_distinct_tools_and_canonical_identity(self):
+        config = {'analysisTypes':['iac','source','secrets'], 'language':'python'}
+        first = self.create('combined', **config).json()
+        self.assertEqual(first['toolIds'], ['bandit','gitleaks','trivy'])
+        self.assertEqual(first['analysisTypes'], ['source','secrets','iac'])
+        self.assertEqual(first['analysisType'], 'combined')
+        self.assertEqual(len(first['coverage']['checks']), 3)
+        same = self.create('combined', analysisTypes=['secrets','iac','source'],language='python').json()
+        self.assertEqual(first['id'], same['id'])
+        replay = self.create('combined', analysisType='combined',analysisTypes=first['analysisTypes'],language='python').json()
+        self.assertEqual(first['id'], replay['id'])
+        for format in ('text','csv'):
+            report = export_report(first,format)
+            self.assertIn('source,secrets,iac',report)
+            self.assertIn('no Git history',report)
+            self.assertIn('built-image',report)
+        legacy = self.create('single',analysisType='secrets').json()
+        modern = self.create('single',analysisTypes=['secrets']).json()
+        self.assertEqual(legacy['id'], modern['id'])
+
+    def test_combined_custom_selection_requires_tools_for_every_check(self):
+        self.assertEqual(self.create('empty',analysisTypes=[]).status_code,422)
+        self.assertEqual(self.create('unspecified',analysisType='combined').status_code,400)
+        self.assertEqual(self.create('future',analysisTypes=['source','runtime']).status_code,422)
+        self.assertEqual(self.create('incomplete',analysisTypes=['source','secrets'],mode='custom',toolIds=['cppcheck']).status_code,400)
+        custom = self.create('custom',analysisTypes=['source','secrets'],mode='custom',toolIds=['gitleaks','cppcheck'])
+        self.assertEqual(custom.status_code,202)
+        self.assertEqual(set(custom.json()['toolIds']),{'gitleaks','cppcheck'})
+
+    def test_multiple_analyses_queue_independently(self):
+        first = self.create('first-job',analysisTypes=['secrets','iac']).json()
+        second = self.create('second-job',analysisTypes=['source','secrets']).json()
+        self.assertNotEqual(first['id'],second['id'])
+        self.client.post('/api/scans/'+first['id']+'/cancel')
+        self.assertEqual(self.client.get('/api/scans/'+second['id']).json()['state'],'queued')
+
+    def test_retry_of_pre_multicheck_request_keeps_its_original_scan(self):
+        old = self.app.state.store.create({'repository':'owner/repo','revision':'','subdirectory':'',
+            'language':'cpp','analysisType':'source','mode':'default','toolIds':['cppcheck','flawfinder'],
+            'groupBy':'file','coverage':{'scope':'Earlier coverage wording','limitations':[],'nextSteps':[]}},'old-client')
+        retry = self.create('old-client')
+        self.assertEqual(retry.status_code,202)
+        self.assertEqual(retry.json()['id'],old['id'])
+        self.assertEqual(retry.json()['coverage']['scope'],'Earlier coverage wording')
+        self.assertEqual(self.create('old-client',analysisTypes=['source','secrets']).status_code,409)
+
 
 class WorkflowExecutionTests(unittest.TestCase):
+    def run_combined(self, filenames, broken_tool=None):
+        with tempfile.TemporaryDirectory() as directory:
+            store = Store(directory)
+            store.create({'repository':'owner/repo','revision':'main','subdirectory':'','language':'python',
+                          'analysisType':'combined','analysisTypes':['source','secrets','iac'],
+                          'toolIds':['bandit','gitleaks','trivy']},'combined')
+            scan = store.claim()
+            def snapshot(repo,sha,source,cancelled):
+                source.mkdir(parents=True)
+                for filename in filenames: (source/filename).write_text('fixture')
+            def execute(scan_id,tool,*args,**kwargs):
+                if tool == broken_tool: raise ValueError('Scanner failed')
+                return json.dumps({'bandit':{'results':[],'errors':[]},'gitleaks':SECRET_REPORT,'trivy':TRIVY_REPORT}[tool])
+            with patch('flame.worker.GitHub') as github, patch('flame.runner.image_id',return_value='image'), patch('flame.runner.versions',return_value='versions'), patch('flame.runner.available_tools',return_value={'bandit','gitleaks','trivy'}), patch('flame.runner.cleanup'), patch('flame.runner.execute',side_effect=execute) as scanner:
+                github.return_value.resolve.return_value={'repository':'owner/repo','commit':'a'*40}
+                github.return_value.snapshot.side_effect=snapshot
+                Worker(store).run(scan)
+            github.return_value.snapshot.assert_called_once()
+            github.return_value.resolve.assert_called_once()
+            return store.get(scan['id']), [call.args[1] for call in scanner.call_args_list]
+
+    def test_combined_fetches_once_runs_each_tool_once_and_retains_all_coverage(self):
+        doc, executed = self.run_combined(['app.py','Dockerfile'])
+        self.assertEqual(executed,['bandit','gitleaks','trivy'])
+        self.assertEqual(doc['state'],'completed')
+        self.assertEqual(doc['eligibleFiles'],2)  # Union, not a sum counting the same file twice.
+        self.assertEqual([check['eligibleFiles'] for check in doc['checkRuns']],[1,2,1])
+        self.assertTrue(all(check['state']=='completed' for check in doc['checkRuns']))
+        self.assertNotIn('sensitive-value',json.dumps(doc))
+        self.assertIn('check_outcomes',export_report(doc,'csv'))
+
+    def test_missing_or_failed_check_preserves_other_results_and_marks_partial(self):
+        for filenames,broken,expected_executed in [(['app.py'],None,['bandit','gitleaks']), (['app.py','Dockerfile'],'bandit',['bandit','gitleaks','trivy'])]:
+            with self.subTest(files=filenames,broken=broken):
+                doc,executed = self.run_combined(filenames,broken)
+                self.assertEqual(doc['state'],'partial')
+                self.assertEqual(executed,expected_executed)
+                self.assertTrue(doc['findings'])
+                self.assertIn('failed',[check['state'] for check in doc['checkRuns']])
+        empty,executed = self.run_combined([])
+        self.assertEqual(empty['state'],'failed')
+        self.assertFalse(executed)
+        self.assertTrue(all(check['state']=='failed' for check in empty['checkRuns']))
+
     def test_repository_workflows_use_non_source_files_and_fail_on_unassessed_configs(self):
         for kind, tool, filename, report, state in [
             ('secrets','gitleaks','config.env',SECRET_REPORT,'completed'),

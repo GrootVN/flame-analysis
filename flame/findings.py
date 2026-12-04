@@ -188,10 +188,12 @@ def export_report(scan, format):
         "generatedFromUpdatedAt": scan["updatedAt"], "tools": json.dumps(scan.get("toolRuns", [])),
         "warnings": " | ".join(scan.get("warnings", [])),
     }
-    from .workflows import coverage_for
-    coverage = scan.get("coverage") or coverage_for(scan.get("analysisType", "source"))
-    metadata.update(analysisType=scan.get("analysisType", "source"), scope=coverage["scope"],
+    from .workflows import coverage_for, selected_checks
+    types = selected_checks(scan)
+    coverage = scan.get("coverage") or coverage_for(types)
+    metadata.update(analysisType=",".join(types), scope=coverage["scope"],
                     limitations=" | ".join(coverage["limitations"]), nextSteps=" | ".join(coverage["nextSteps"]))
+    metadata["checks"] = json.dumps(scan.get("checkRuns", []))
     if format == "text":
         lines = ["FLAME ANALYSIS REPORT", *(f"{k}: {v}" for k, v in metadata.items()), ""]
         for finding in findings:
@@ -200,8 +202,8 @@ def export_report(scan, format):
         return "\n".join(lines)
     stream = io.StringIO(newline="")
     writer = csv.writer(stream)
-    context = [metadata[key] for key in ("analysisType", "scope", "limitations", "nextSteps")]
-    writer.writerow(["record", "repository", "commit", "outcome", "path", "line", "rule", "severity", "message", "tools", "review", "note", "analysis_type", "scope", "limitations", "next_steps"])
+    context = [metadata[key] for key in ("analysisType", "scope", "limitations", "nextSteps", "checks")]
+    writer.writerow(["record", "repository", "commit", "outcome", "path", "line", "rule", "severity", "message", "tools", "review", "note", "analysis_type", "scope", "limitations", "next_steps", "check_outcomes"])
     writer.writerow([spreadsheet_cell(v) for v in ["summary", metadata["repository"], metadata["commit"], metadata["outcome"], "", "", "", "", metadata["warnings"], metadata["tools"], "", metadata["generatedFromUpdatedAt"], *context]])
     for f in findings:
         writer.writerow([spreadsheet_cell(v) for v in ["finding", metadata["repository"], metadata["commit"], metadata["outcome"], f["path"], f["line"], f["rule"], f["severity"], f["message"], ",".join(sorted({o["tool"] for o in f["observations"]})), f["review"]["status"], f["review"]["note"], *context]])

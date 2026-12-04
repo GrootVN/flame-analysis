@@ -20,13 +20,14 @@ with sync_playwright() as p:
         page.locator('#access-token').fill(os.environ['FLAME_ACCESS_TOKEN'])
         page.get_by_role('button', name='Unlock workspace').click()
     expect(page.locator('#run')).to_be_enabled(timeout=30000)
-    expect(page.locator('#analysis-type option')).to_have_count(3)
+    expect(page.locator('[name=check]')).to_have_count(3)
     for kind, tool, limitation in [('iac','trivy','built-image'), ('secrets','gitleaks','no Git history')]:
         page.get_by_role('button', name='New analysis').click()
         page.locator('#repository').fill('GrootVN/flame-analysis')
         page.locator('#revision').fill('feat/repository-analysis')
         page.locator('#subdirectory').fill('tests/fixtures/scanners/deployment')
-        page.locator('#analysis-type').select_option(kind)
+        for checkbox in page.locator('[name=check]').all():
+            checkbox.set_checked(checkbox.get_attribute('value') == kind)
         expect(page.locator('#language-field')).not_to_be_visible()
         page.get_by_role('tab', name='Advanced options').click()
         expect(page.locator('[name=tool]')).to_have_count(1)
@@ -56,11 +57,13 @@ with sync_playwright() as p:
         assert limitation in report.read_text()
         page.screenshot(path=str(output / f'{kind}-results.png'), full_page=True)
         page.get_by_role('button', name='Repeat analysis').click()
-        expect(page.locator('#analysis-type')).to_have_value(kind)
+        expect(page.locator(f'[name=check][value={kind}]')).to_be_checked()
+        expect(page.locator('[name=check]:checked')).to_have_count(1)
         expect(page.locator('[name=tool]')).to_have_value(tool)
         print(f'PASS: {kind}, exclusive {tool}, scope, reload, CSV, repeat; exact source/review for IaC')
     # A directory with no deployment inputs must fail clearly, never appear clean.
-    page.locator('#analysis-type').select_option('iac')
+    for checkbox in page.locator('[name=check]').all():
+        checkbox.set_checked(checkbox.get_attribute('value') == 'iac')
     page.locator('#subdirectory').fill('tests/fixtures/scanners/python')
     page.get_by_role('button', name='Start analysis').click()
     expect(page.locator('#scan-view')).to_be_visible()

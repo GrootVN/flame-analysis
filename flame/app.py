@@ -41,7 +41,8 @@ class ScanInput(BaseModel):
     repository: str = Field(max_length=200)
     revision: str = Field(default="", max_length=200, pattern=r"^[^\x00-\x1f]*$")
     subdirectory: str = Field(default="", max_length=500)
-    analysisType: Literal["source", "secrets", "iac"] = "source"
+    analysisType: Literal["source", "secrets", "iac", "combined"] = "source"
+    analysisTypes: list[Literal["source", "secrets", "iac"]] | None = Field(default=None, min_length=1, max_length=3)
     language: Literal["cpp", "python", "shell"] | None = "cpp"
     mode: Literal["default", "custom"] = "default"
     toolIds: list[Literal["cppcheck", "flawfinder", "bandit", "shellcheck", "gitleaks", "trivy"]] = Field(default_factory=list, max_length=6)
@@ -151,18 +152,26 @@ def create_app(directory=None, start_worker=True, access_token=None, public_orig
 
     def effective(config):
         data = config.model_dump()
-        if config.analysisType == "source" and config.language is None:
+        if config.analysisType == "combined" and not config.analysisTypes:
+            raise ValueError("Use analysisTypes to select the checks for a combined analysis")
+        requested = set(config.analysisTypes or [config.analysisType])
+        types = [key for key in WORKFLOWS if key in requested]
+        if "source" in types and config.language is None:
             raise ValueError("Select a source language")
-        compatible = [key for key, tool in runner.TOOLS.items() if tool["analysisType"] == config.analysisType
-                      and (config.analysisType != "source" or tool["language"] == config.language)]
+        compatible = [key for key, tool in runner.TOOLS.items() if tool["analysisType"] in types
+                      and (tool["analysisType"] != "source" or tool["language"] == config.language)]
         data["toolIds"] = compatible if config.mode == "default" else sorted(set(config.toolIds))
         if not data["toolIds"]:
             raise ValueError("Select at least one scanner")
         if not set(data["toolIds"]).issubset(compatible):
             raise ValueError("Selected scanners are incompatible with the requested workflow or source language")
-        if config.analysisType != "source":
+        if any(not any(runner.TOOLS[tool]["analysisType"] == kind for tool in data["toolIds"]) for kind in types):
+            raise ValueError("Select at least one compatible scanner for each selected check")
+        if "source" not in types:
             data["language"] = None
-        data["coverage"] = coverage_for(config.analysisType)
+        data["analysisTypes"] = types
+        data["analysisType"] = types[0] if len(types) == 1 else "combined"
+        data["coverage"] = coverage_for(types)
         return data
 
     @app.post("/api/validate")
