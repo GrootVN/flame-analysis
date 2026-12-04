@@ -124,4 +124,4 @@ Rebuilding installs new or updated scanners; restarting alone does not update an
 
 ## For developers and administrators
 
-The [technical reference](docs/technical-reference.md) contains architecture, the actual API, scanner behavior and licenses, configuration, backups, tests, and planned improvements. Everything needed to start using FLAME is on this page.
+The [technical reference](docs/technical-reference.md) contains [overview and detailed architecture diagrams](docs/technical-reference.md#architecture), the actual API, scanner behavior and licenses, configuration, backups, tests, and planned improvements. Everything needed to start using FLAME is on this page.

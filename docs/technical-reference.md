@@ -8,19 +8,31 @@ For installation and daily use, start with the [README](../README.md). This is t
 
 The current application is standalone: a vanilla HTML/CSS/JavaScript interface, FastAPI backend, SQLite persistence, one background worker, and a local Docker daemon. It has not yet been integrated with a separate Wokkah application.
 
-```mermaid
-flowchart TB
-    UI[Browser interface] --> API[FastAPI request handling]
-    API --> Queue[SQLite job queue]
-    Queue --> Worker[Python background worker]
-    Worker --> Source[GitHub API and HTTPX: download exact commit]
-    Source --> Tools[Docker: compatible scanners]
-    Tools --> Parse[Python: parse and consolidate findings]
-    Parse --> DB[(SQLite results and reviews)]
-    DB --> API
-    API --> UI
-    Tools --> Files[(Local raw-output artifacts)]
-```
+### Pipeline overview
+
+[![Five-stage FLAME pipeline: select a repository, prepare an exact revision, inspect it with compatible scanners, organize findings, and review or export results. SQLite saves jobs, progress, findings and reviews; local files preserve raw output.](assets/architecture/overview.png)](assets/architecture/overview.png)
+
+[Open overview at full size](assets/architecture/overview.png) · [Download or inspect the editable HTML](assets/architecture/overview.html)
+
+Read the overview from left to right:
+
+1. **Select your code:** the HTML/CSS/JavaScript interface accepts the public GitHub repository, revision, directory, language, and scanners.
+2. **Prepare the scan:** FastAPI validates the request, SQLite saves the queued job, and the Python worker downloads an exact commit using the GitHub API and HTTPX.
+3. **Inspect the code:** Docker runs the selected language-compatible tools—Cppcheck/Flawfinder for C/C++, Bandit for Python, or ShellCheck for shell scripts—in restricted containers.
+4. **Organize findings:** Python parses XML, CSV, or JSON into a common format, consolidates exact duplicates within a scanner, and retains original evidence.
+5. **Review and export:** users filter findings, open the exact source revision, save review decisions, and download text/CSV reports.
+
+The saved-data row supports the workflow throughout: SQLite holds queue/history/progress/findings/reviews, while local files retain raw scanner stdout/stderr. Solid arrows show the processing flow; dashed arrows show saved-data interactions.
+
+### Component architecture
+
+[![Detailed FLAME architecture grouped into configure, prepare, inspect, organize, and review/export. The browser calls FastAPI; a SQLite queue feeds a Python worker; GitHub source snapshots reach restricted Docker scanners; parsers and consolidation save findings; review and reporting use the API and saved data.](assets/architecture/detailed.png)](assets/architecture/detailed.png)
+
+[Open detailed diagram at full size](assets/architecture/detailed.png) · [Download or inspect the editable HTML](assets/architecture/detailed.html)
+
+The detailed view expands the same five stages into their implementation components. **Web interface** and **Review interface** are screens in the same browser application. The **Job queue** and **SQLite database** use the same database file; they are shown separately to distinguish pending work from saved analysis. The **Docker sandbox** represents a separate restricted container for each selected tool. Raw outputs are saved independently of the normalized findings so reviewers can inspect what a scanner actually reported.
+
+Both diagrams are adapted from the supplied `Overview-html.zip` and `Detailed architecture-html.zip` exports. Their layout is preserved; labels are updated for the current C/C++/Python/shell support, four scanners, and JSON parsing. The HTML copies are static and do not require the exports' React or component runtime files. PNG previews display directly on GitHub; the full-size links preserve readable detail without adding more documentation pages.
 
 A scan follows **queued → preparing → running → processing → completed / partial / failed**. Active work can enter cancelling → cancelled. Completed means all selected tools executed and parsed without reported processing errors; it is not a claim that the source is vulnerability-free. Partial results preserve usable findings and identify incomplete coverage. Cancelled runs do not expose partially consolidated findings.
 
