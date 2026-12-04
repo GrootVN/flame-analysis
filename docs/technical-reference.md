@@ -81,6 +81,8 @@ Execution state and security coverage are separate. `completed` means the config
 
 ### Deferred integrations and readiness gates
 
+Users can select any combination of the three available checks. One immutable checkout is shared; compatible tool IDs are deduplicated, and candidate files are counted as a union overall and separately per check. Each selected check requires a scanner in custom mode. Missing inputs fail that check without suppressing other findings; any usable result plus an incomplete check yields an overall partial outcome. Multiple analyses can be queued independently, but the local worker executes one analysis and one scanner at a time.
+
 Unready categories also appear as unavailable workflows in the UI/API. They cannot silently be treated as passed checks.
 
 | Use case | Candidate integration | Required inputs/infrastructure | Completion evidence needed |
@@ -163,8 +165,8 @@ Example submission:
 {
   "repository": "owner/repo",
   "revision": "main",
-  "subdirectory": "src",
-  "analysisType": "source",
+  "subdirectory": "",
+  "analysisTypes": ["source", "secrets", "iac"],
   "language": "python",
   "mode": "default",
   "toolIds": [],
@@ -172,7 +174,7 @@ Example submission:
 }
 ```
 
-Analysis types are `source`, `secrets`, `iac` (default `source` for older clients). Source languages are `cpp`, `python`, `shell`; repository workflows normalize language to null. Deferred types cannot be queued. Modes are `default`, `custom`; grouping is `file`, `type`. Empty revision uses the default branch. Default mode computes effective tool IDs; custom mode requires a compatible nonempty subset. Creation returns 202. Reusing an idempotency key with the same effective configuration returns the existing scan; a different configuration returns conflict.
+`analysisTypes` accepts a nonempty list containing `source`, `secrets`, `iac`; order and duplicates are normalized. The list takes precedence over the legacy single `analysisType` field (default `source` for older clients). Saved `analysisType` is the single type or `combined`; a combined request requires the list. Legacy single-check requests remain supported. Source languages are `cpp`, `python`, `shell`; analyses without source checks normalize language to null. Deferred types cannot be queued. Modes are `default`, `custom`; grouping is `file`, `type`. Empty revision uses the default branch. Default mode computes effective tool IDs; custom mode requires a compatible nonempty subset with at least one tool for each selected check. Creation returns 202. Reusing an idempotency key with the same effective configuration returns the existing scan; a different configuration returns conflict.
 
 ### Current storage model
 
@@ -180,14 +182,14 @@ SQLite contains `scans` rows with configuration, target SHA, tool runs, findings
 
 | Saved information | Important contents |
 | --- | --- |
-| Scan/target | ID, repository identity, requested revision, resolved commit, directory, analysis type, source language, effective tools, scope/limitations/follow-up, timestamps, state |
+| Scan/target | ID, repository identity, requested revision, resolved commit, directory, selected analysis types, source language, effective tools, scope/limitations/follow-up, per-check candidate counts/outcomes, timestamps, state |
 | Tool run | Tool ID, parser version, outcome, observation count, assessed-file count where supported, processing errors where present |
 | Finding | Stable hash ID, path/line, rule/category, message, native severity, observations, grouping version/reason |
 | Review | Status, note, version, updated timestamp, shared-owner identity |
 | Event | Sequence, scan ID, type, timestamp, bounded message |
 | Artifacts | Per-scan captured stdout/stderr files, stored separately from SQLite; credential output is sanitized before persistence |
 
-Finding queries are paginated with stable ordering. GitHub source links use the saved commit, URL-encoded relative path, and a positive line anchor when available. Text/CSV exports come from a single saved result/review snapshot and include outcome, provenance, analysis type, scope, limitations and next steps even for zero findings. CSV quotes fields and neutralizes formula-leading cells. Exports are generated on demand rather than retained as versioned report artifacts.
+Finding queries are paginated with stable ordering. GitHub source links use the saved commit, URL-encoded relative path, and a positive line anchor when available. Text/CSV exports come from a single saved result/review snapshot and include outcome, provenance, analysis type, scope, limitations, next steps and per-check outcomes even for zero findings. CSV quotes fields and neutralizes formula-leading cells. Exports are generated on demand rather than retained as versioned report artifacts.
 
 ## Operations
 
@@ -229,7 +231,7 @@ python -m unittest discover -s tests -v
 node --check static/app.js
 ```
 
-Node.js is only needed for the syntax check. The regular suite runs 33 unit/API tests and skips eight optional real-container tests. After building the scanner image:
+Node.js is only needed for the syntax check. The regular suite runs 39 unit/API tests and skips eight optional real-container tests. After building the scanner image:
 
 ```bash
 FLAME_RUN_DOCKER_TESTS=1 python -m unittest discover -s tests -p test_containers.py -v
@@ -245,11 +247,12 @@ python -m playwright install chromium
 python tests/browser_acceptance.py
 python tests/browser_languages.py
 python tests/browser_workflows.py
+python tests/browser_multiple.py
 ```
 
 Set `CHROMIUM_PATH` for an existing browser executable, `FLAME_TEST_URL` for another server address, and `FLAME_ACCESS_TOKEN` for a protected test target. Screenshots/reports are written to `.flame/acceptance` by default (`FLAME_TEST_OUTPUT` overrides it). Tests create real scans/reviews and require network/Docker. The C/C++ test uses `david-a-wheeler/flawfinder`; the language and workflow tests use public repository fixtures. The deployment Dockerfile fixture is deliberately unsafe and must not be built/deployed.
 
-Verified implementation: 41 unit/API and real-container tests passed. Source browser flows pass for C/C++, Python and shell, including exact source links, reviews, CSV exports and repeat configuration; C/C++ also covers reload persistence, filtering and mobile layout. Credential/deployment browser flows also pass: exclusive tool selection, hidden source-language controls, scope/follow-up on reload and CSV export, repeated workflow settings, exact deployment source links and review, and explicit failure when deployment inputs are absent. Real-container tests include risky Kubernetes settings as well as Dockerfiles. The image reports Cppcheck 2.10, Flawfinder 2.0.19, Bandit 1.9.4, ShellCheck 0.9.0, Gitleaks 8.30.1 and Trivy 0.77.0. Findings vary with revisions and tool versions.
+Verified implementation: 47 unit/API and real-container tests passed. Source browser flows pass for C/C++, Python and shell, including exact source links, reviews, CSV exports and repeat configuration; C/C++ also covers reload persistence, filtering and mobile layout. Credential/deployment browser flows also pass: exclusive tool selection, hidden source-language controls, scope/follow-up on reload and CSV export, repeated workflow settings, exact deployment source links and review, and explicit failure when deployment inputs are absent. Combined-check browser acceptance verifies independent queued analyses, all three checks against one revision, per-check outcomes, preserved source findings when deployment inputs are missing, CSV/reload/repeat settings and mobile layout. Unit tests also preserve retries from clients predating multi-check requests. Real-container tests include risky Kubernetes settings as well as Dockerfiles. The image reports Cppcheck 2.10, Flawfinder 2.0.19, Bandit 1.9.4, ShellCheck 0.9.0, Gitleaks 8.30.1 and Trivy 0.77.0. Findings vary with revisions and tool versions.
 
 ## Roadmap
 
