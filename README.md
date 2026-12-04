@@ -131,6 +131,7 @@ Rebuilding installs new or updated scanners; restarting alone does not update an
 | No configuration inputs were assessed | No recognized supported resources were checked; this is not a clean assessment. |
 | Repository or revision unavailable | Check the name/revision. Private repositories are not supported. |
 | GitHub API rate limit reached | Wait for the public API limit to reset and retry. |
+| `Cross-origin API requests are not allowed` behind a proxy | Configure `FLAME_PUBLIC_ORIGIN` to the exact public URL origin and restart; see [remote configuration](docs/technical-reference.md#configuration-and-access). |
 | Scan is partial or failed | Read the execution messages and download raw scanner output for details. |
 
 ## For developers and administrators
