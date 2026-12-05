@@ -1,0 +1,7 @@
+services:
+  flame:
+    command: [python, /tests/compose_fixture_server.py]
+    environment:
+      PYTHONPATH: /app
+    volumes:
+      - ./tests:/tests:ro
