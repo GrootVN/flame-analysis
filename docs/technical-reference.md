@@ -244,7 +244,7 @@ python -m unittest discover -s tests -v
 node --check static/app.js
 ```
 
-Node.js is only needed for the syntax check. The regular suite runs 43 unit/API tests and skips eight optional real-container tests. After building the scanner image:
+Node.js is only needed for the syntax check. The regular suite runs 55 unit/API tests and skips eight optional real-container tests. After building the scanner image:
 
 ```bash
 FLAME_RUN_DOCKER_TESTS=1 python -m unittest discover -s tests -p test_containers.py -v
@@ -262,13 +262,14 @@ python tests/browser_languages.py
 python tests/browser_workflows.py
 python tests/browser_multiple.py
 python tests/browser_history.py
+python tests/browser_evidence.py
 ```
 
-The history browser check uses an isolated temporary database with no scanner execution or new live workspace records/screenshots.
+The history and evidence browser checks use isolated temporary databases with no scanner execution or new live workspace records/screenshots.
 
 Set `CHROMIUM_PATH` for an existing browser executable, `FLAME_TEST_URL` for another server address, and `FLAME_ACCESS_TOKEN` for a protected test target. Screenshots/reports are written to `.flame/acceptance` by default (`FLAME_TEST_OUTPUT` overrides it). Tests create real scans/reviews and require network/Docker. The C/C++ test uses `david-a-wheeler/flawfinder`; the language and workflow tests use public repository fixtures. The deployment Dockerfile fixture is deliberately unsafe and must not be built/deployed.
 
-Verified implementation: 51 unit/API and real-container tests passed. Source browser flows pass for C/C++, Python and shell, including exact source links, reviews, CSV exports and repeat configuration; C/C++ also covers reload persistence, filtering and mobile layout. Credential/deployment browser flows also pass: exclusive tool selection, hidden source-language controls, scope/follow-up on reload and CSV export, repeated workflow settings, exact deployment source links and review, and explicit failure when deployment inputs are absent. Combined-check browser acceptance verifies independent queued analyses, all three checks against one revision, per-check outcomes, preserved source findings when deployment inputs are missing, CSV/reload/repeat settings and mobile layout. Unit tests also preserve retries from clients predating multi-check requests. Real-container tests include risky Kubernetes settings as well as Dockerfiles. The image reports Cppcheck 2.10, Flawfinder 2.0.19, Bandit 1.9.4, ShellCheck 0.9.0, Gitleaks 8.30.1 and Trivy 0.77.0. Findings vary with revisions and tool versions.
+Current verification: 55 unit/API tests and eight real-container tests passed. Isolated evidence/history browser checks and a live exact-SHA three-check PR command also passed. Previously verified source/workflow browser coverage is described next. Source browser flows pass for C/C++, Python and shell, including exact source links, reviews, CSV exports and repeat configuration; C/C++ also covers reload persistence, filtering and mobile layout. Credential/deployment browser flows also pass: exclusive tool selection, hidden source-language controls, scope/follow-up on reload and CSV export, repeated workflow settings, exact deployment source links and review, and explicit failure when deployment inputs are absent. Combined-check browser acceptance verifies independent queued analyses, all three checks against one revision, per-check outcomes, preserved source findings when deployment inputs are missing, CSV/reload/repeat settings and mobile layout. Unit tests also preserve retries from clients predating multi-check requests. Real-container tests include risky Kubernetes settings as well as Dockerfiles. The image reports Cppcheck 2.10, Flawfinder 2.0.19, Bandit 1.9.4, ShellCheck 0.9.0, Gitleaks 8.30.1 and Trivy 0.77.0. Findings vary with revisions and tool versions.
 
 ## Roadmap
 
@@ -277,10 +278,10 @@ Implemented: public GitHub snapshots, six local scanner adapters across three bo
 Future work, not current capabilities:
 
 1. GitHub App installation access, private repositories, and an authorized repository picker.
-2. Wokkah project/user integration with project-scoped authorization and reviewer audit history.
+2. Wokkah project/user integration with project-scoped authorization and per-user reviewer attribution.
 3. More language adapters, including Java; an explicit isolated build stage for compiled-code tools.
 4. Validated cross-tool equivalence mappings and cross-commit review fingerprints.
-5. Distributed job leases, automatic retention, and saved versioned report artifacts.
+5. Distributed job leases and automatic retention. Saved versioned report artifacts are now implemented.
 6. Hosted GitHub App/webhook service and private-repository access; submodules/LFS and automatic mixed-language plans. Public PR automation is available through the workflow below.
 
 A future project API can use `/projects/{projectId}/analysis/...` routes with project-scoped scan keys and access checks. Separate relational entities for targets, tool runs, observations, findings, review history, and artifacts should accompany that migration. The current `/api/...` contract remains authoritative until such a migration is implemented.
@@ -312,7 +313,7 @@ jobs:
       max_findings: -1
 ```
 
-The library pins its scanner engine to a full commit. Update `engine_revision` deliberately after review; never pass a PR-controlled branch/ref as the engine revision. Select `cpp`, `python` or `shell`; source analysis remains one language per run. Enable `iac` only where Dockerfile/Kubernetes inputs exist. Required absent or incomplete checks fail rather than claiming clean coverage. The workflow is available once its branch/commit is pushed, and automatic triggering depends on the workflow being present in the PR/default-branch configuration; no hosted service is deployed by this change.
+The library pins its scanner engine to a full commit. Update `engine_revision` deliberately after review; never pass a PR-controlled branch/ref as the engine revision. Protect workflow/engine-pin changes through repository review and branch rules before treating the check as a required merge gate. Select `cpp`, `python` or `shell`; source analysis remains one language per run. Enable `iac` only where Dockerfile/Kubernetes inputs exist. Required absent or incomplete checks fail rather than claiming clean coverage. The workflow is available once its branch/commit is pushed, and automatic triggering depends on the workflow being present in the PR/default-branch configuration; no hosted service is deployed by this change.
 
 Modes are explicit:
 - `max_findings: -1` (default): report mode. Success means every selected scanner completed for the required SHA. Findings still require review.

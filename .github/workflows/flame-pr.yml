@@ -1,0 +1,76 @@
+name: Reusable FLAME PR scan
+on:
+  workflow_call:
+    inputs:
+      engine_revision:
+        description: Reviewed immutable scanner-engine commit in GrootVN/flame-analysis
+        type: string
+        default: 7784175e3d71fbadbb2a8ffd363026166a134b7d
+      language:
+        type: string
+        default: python
+      checks:
+        type: string
+        default: source,secrets,iac
+      subdirectory:
+        type: string
+        default: ''
+      max_findings:
+        description: '-1 reports findings; nonnegative values enforce a count threshold'
+        type: number
+        default: -1
+permissions:
+  contents: read
+jobs:
+  scan:
+    name: FLAME PR scan
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Validate immutable engine and target references
+        env:
+          ENGINE_REVISION: ${{ inputs.engine_revision }}
+          TARGET_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          [[ "$ENGINE_REVISION" =~ ^[0-9a-f]{40}$ ]] || exit 2
+          [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 2
+      - uses: actions/checkout@v4
+        with:
+          repository: GrootVN/flame-analysis
+          ref: ${{ inputs.engine_revision }}
+          path: flame-engine
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install trusted scanner engine
+        working-directory: flame-engine
+        run: python -m pip install -r requirements.txt
+      - name: Build trusted scanner image
+        working-directory: flame-engine
+        run: docker build -f scanners.Dockerfile -t flame-pr-scanners:local .
+      - name: Scan exact PR head
+        working-directory: flame-engine
+        env:
+          FLAME_SCANNER_IMAGE: flame-pr-scanners:local
+          FLAME_GITHUB_TOKEN: ${{ github.token }}
+          TARGET_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          TARGET_SHA: ${{ github.event.pull_request.head.sha }}
+          SOURCE_LANGUAGE: ${{ inputs.language }}
+          SELECTED_CHECKS: ${{ inputs.checks }}
+          TARGET_DIRECTORY: ${{ inputs.subdirectory }}
+          MAX_FINDINGS: ${{ inputs.max_findings }}
+        run: |
+          python -m flame.ci --repository "$TARGET_REPOSITORY" --revision "$TARGET_SHA" \
+            --language "$SOURCE_LANGUAGE" --checks "$SELECTED_CHECKS" \
+            --subdirectory "$TARGET_DIRECTORY" --max-findings "$MAX_FINDINGS" \
+            --output "$RUNNER_TEMP/flame-pr-results"
+      - name: Preserve scan evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flame-pr-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/flame-pr-results
+          if-no-files-found: error
+          retention-days: 14

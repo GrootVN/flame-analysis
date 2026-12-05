@@ -13,6 +13,7 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -v
       - run: node --check static/app.js
+      - run: python -m flame.evaluation tests/fixtures/validation/dedup.json --output /tmp/flame-validation.json
   scanner-containers:
     runs-on: ubuntu-latest
     steps:
