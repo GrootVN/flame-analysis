@@ -95,7 +95,7 @@ These tools run locally with **no scanner subscription or API key**. They use yo
 
 Deeper source analysis, dependency scanning, runtime/API testing, fuzzing and release-integrity checks appear under **Checks that need future integration**. They cannot be started until their required inputs and integrations exist. The [use-case decisions and backlog](docs/technical-reference.md#use-cases-and-integration-decisions) explain those gaps.
 
-To submit more work, click **New analysis** while a scan runs. Each analysis has its own history entry, settings, results and cancellation control. Analyses and their scanners run **one at a time** to stay within the local resource budget.
+To submit more work, click **New analysis** while a scan runs. Queued and running jobs appear under **In progress**. **Final results** shows one latest finished result per repository, replacing repeated sidebar entries as new runs finish. Each run still has its own settings, results and cancellation control; existing saved reports remain accessible by their links. Analyses and their scanners run **one at a time** to stay within the local resource budget.
 
 ## Stop, restart, and update
 
