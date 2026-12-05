@@ -77,7 +77,7 @@ FLAME's current input is a public repository snapshot, not Git history, a compil
 
 **Non-redundancy decisions:** Trivy's vulnerability, secret and license modes remain off. Gitleaks owns snapshot secret discovery. Trivy owns the bounded deployment-file check. Checkov/KICS are not added in parallel without a demonstrated policy gap. OSV-Scanner and Syft/Grype are not installed alongside an unfinished Trivy SCA workflow. Semgrep/CodeQL need separately validated deeper-analysis coverage rather than an unqualified second run of similar rules.
 
-Execution state and security coverage are separate. `completed` means the configured checks ran, not that preventing credential leaks, validating a deployment, or certifying a release is resolved. Saved results and text/CSV exports retain `coverage.scope`, `coverage.limitations` and `coverage.nextSteps`. Zero applicable configuration inputs yields an incomplete/failed assessment, not a clean result. No automatic security gate or secure/not-secure score is introduced.
+Execution state and security coverage are separate. `completed` means the configured checks ran, not that preventing credential leaks, validating a deployment, or certifying a release is resolved. Saved results and text/CSV exports retain `coverage.scope`, `coverage.limitations` and `coverage.nextSteps`. Zero applicable configuration inputs yields an incomplete/failed assessment, not a clean result. The interactive app has no automatic release gate or secure/not-secure score. The PR command has explicit report/threshold modes, described below.
 
 ### Deferred integrations and readiness gates
 
@@ -178,7 +178,7 @@ Example submission:
 
 ### Current storage model
 
-SQLite contains `scans` rows with configuration, target SHA, tool runs, findings/observations, reviews and warnings in a JSON snapshot, plus an indexed `events` table. Related records are not separate relational entities in this release.
+SQLite contains `scans` rows with configuration, target SHA, tool runs, findings/observations, current reviews and warnings in a JSON snapshot, an indexed `events` table, append-only `review_history`, and immutable `reports` snapshots. Related records are not separate relational entities in this release.
 
 | Saved information | Important contents |
 | --- | --- |
@@ -189,7 +189,7 @@ SQLite contains `scans` rows with configuration, target SHA, tool runs, findings
 | Event | Sequence, scan ID, type, timestamp, bounded message |
 | Artifacts | Per-scan captured stdout/stderr files, stored separately from SQLite; credential output is sanitized before persistence |
 
-Finding queries are paginated with stable ordering. GitHub source links use the saved commit, URL-encoded relative path, and a positive line anchor when available. Text/CSV exports come from a single saved result/review snapshot and include outcome, provenance, analysis type, scope, limitations, next steps and per-check outcomes even for zero findings. CSV quotes fields and neutralizes formula-leading cells. Exports are generated on demand rather than retained as versioned report artifacts.
+Finding queries are paginated with stable ordering. GitHub source links use the saved commit, URL-encoded relative path, and a positive line anchor when available. Text/CSV exports come from a single saved result/review snapshot and include outcome, provenance, analysis type, scope, limitations, next steps and per-check outcomes even for zero findings. CSV quotes fields and neutralizes formula-leading cells. Each export now saves a content-addressed evidence snapshot and its text/CSV bytes. The new history/report endpoints are described below.
 
 ## Operations
 
@@ -281,10 +281,91 @@ Future work, not current capabilities:
 3. More language adapters, including Java; an explicit isolated build stage for compiled-code tools.
 4. Validated cross-tool equivalence mappings and cross-commit review fingerprints.
 5. Distributed job leases, automatic retention, and saved versioned report artifacts.
-6. PR/webhook triggers and GitHub checks; submodules/LFS and automatic mixed-language plans.
+6. Hosted GitHub App/webhook service and private-repository access; submodules/LFS and automatic mixed-language plans. Public PR automation is available through the workflow below.
 
 A future project API can use `/projects/{projectId}/analysis/...` routes with project-scoped scan keys and access checks. Separate relational entities for targets, tool runs, observations, findings, review history, and artifacts should accompany that migration. The current `/api/...` contract remains authoritative until such a migration is implemented.
 
 Further scanner integrations follow the readiness gates in [Use cases and integration decisions](#use-cases-and-integration-decisions), rather than adding executables without the inputs needed to complete a user workflow.
 
 FLAME's core workflow is based on [US10762211B2, Source code diagnostic instrument](https://patents.google.com/patent/US10762211B2/en). GitHub snapshots, saved review history, progress replay, and restricted workers are project extensions beyond the patent's described GUI workflow. Earlier detailed design proposals remain available in Git history.
+
+
+## Automatic pull-request scanning
+
+The reusable `.github/workflows/flame-pr.yml` workflow scans the **event's exact PR head SHA**. `.github/workflows/pr-analysis.yml` enables it for this repository. It checks out a pinned, trusted scanner-engine commit into a separate directory; target PR code is downloaded as a bounded archive and mounted read-only into scanners. It never installs target requirements, runs repository hooks/builds or executes target scripts on the host. All PRs, including public forks, use read-only workflow permissions, no inherited secrets and no persisted checkout credentials.
+
+GitHub's native Actions check is attached to the PR workflow/merge revision. The scan summary and evidence identify the exact head SHA inspected. A new head creates a new workflow run; older work is cancelled. This is not a separately published GitHub App Check Run on the head SHA. Hosting a webhook service is unnecessary for this Actions integration; private-repository/App access remains future scope.
+
+Reuse from another public repository's PR workflow (replace the workflow SHA with an approved full commit containing this workflow):
+
+```yaml
+name: FLAME review
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  analysis:
+    uses: GrootVN/flame-analysis/.github/workflows/flame-pr.yml@REVIEWED_WORKFLOW_COMMIT_SHA
+    with:
+      language: python
+      checks: source,secrets
+      max_findings: -1
+```
+
+The library pins its scanner engine to a full commit. Update `engine_revision` deliberately after review; never pass a PR-controlled branch/ref as the engine revision. Select `cpp`, `python` or `shell`; source analysis remains one language per run. Enable `iac` only where Dockerfile/Kubernetes inputs exist. Required absent or incomplete checks fail rather than claiming clean coverage. The workflow is available once its branch/commit is pushed, and automatic triggering depends on the workflow being present in the PR/default-branch configuration; no hosted service is deployed by this change.
+
+Modes are explicit:
+- `max_findings: -1` (default): report mode. Success means every selected scanner completed for the required SHA. Findings still require review.
+- `max_findings: 0` or another nonnegative integer: additionally fail when the consolidated finding count exceeds the configured threshold. This is a simple deterministic count policy, not a severity-normalized security guarantee. Manual review status does not silently bypass this policy.
+- Exit 2: incomplete/failed/cancelled coverage or wrong SHA. Exit 1: completed coverage exceeds the count threshold. Exit 0: the selected mode's conditions hold.
+
+Reports, evidence JSON, manifest ID and per-file SHA256 hashes are uploaded as a workflow artifact even when scan checks fail. They can include source snippets; Gitleaks-detected values are redacted. Raw scanner streams are deliberately not uploaded automatically. No raw-source evidence is printed into the workflow summary. Current support is public repositories only.
+
+Equivalent local invocation from the **trusted engine checkout**:
+
+```bash
+python -m flame.ci --repository owner/repo --revision FULL_40_CHARACTER_HEAD_SHA \
+  --language python --checks source,secrets --max-findings -1 --output /tmp/flame-pr-results
+```
+
+An optional `FLAME_GITHUB_TOKEN` supplies read-only GitHub API authentication for CI rate limits. It is explicit, never loaded from host git credentials and never passed into scanner containers. No credential is required for ordinary public scans, subject to GitHub limits. The PR command uses a temporary data directory, cleans scanner/workspace resources on normal completion and cancellation, and retains only the exported evidence in the output directory.
+
+## Review history and immutable evidence
+
+The existing review endpoint atomically updates current review state and appends a history record containing previous/current review, version, timestamp and authenticated workspace attribution. The existing shared token identifies **one workspace**, not a named human; caller-provided reviewer names are not treated as identity. Wokkah per-user authorization remains separate work. Old pre-migration review edits cannot be recovered: the first new event preserves the existing review as its previous state without inventing missing history.
+
+The UI displays review history, exports evidence JSON and lists previously saved reports. Additional authenticated endpoints:
+
+| Route | Behavior |
+| --- | --- |
+| `GET /api/scans/{id}/findings/{findingId}/review/history?after=0&limit=100` | Append-only sequenced prior/current decisions; paginate with last sequence |
+| `GET /api/scans/{id}/report?format=text\|csv\|json` | Save/reuse an immutable snapshot, then download; JSON is the evidence manifest |
+| `GET /api/scans/{id}/reports?limit=50&offset=0` | List saved report IDs/timestamps |
+| `GET /api/scans/{id}/reports/{reportId}?format=json\|text\|csv` | Retrieve the exact saved manifest/rendering |
+
+Evidence includes scan configuration, repository/commit, image ID, scanner and parser versions, grouping version, application source fingerprint, current reviews, preserved review history, scope/limitations and raw-artifact sizes/hashes. Text and CSV include image/version/application provenance. Missing legacy provenance is explicitly unknown, not retroactively attributed to today's engine. Application fingerprint hashes installed engine files; Git revision can be unknown in source-only images, and a commit alone does not identify local modifications. For full deployment reproducibility retain the application/scanner image digests and source build metadata together.
+
+`X-Flame-Evidence-ID` is SHA256 of the canonical manifest (UTF-8 JSON, sorted keys, compact separators, no nonfinite numbers). `ETag` hashes the downloaded bytes. SQLite prevents normal application updates/deletes of saved evidence/history, and reads verify stored content hashes. Later reviews create a new snapshot; prior text/CSV bytes are served without re-rendering through future report code.
+
+These are unsigned, content-addressed records. Hashes detect mismatched content; they do not authenticate an issuer or protect against an administrator rewriting the database and its hashes. TrustOS signatures, release-artifact binding, expiry/revocation, per-user audit and formal certification remain outside this change. Back up the database and raw artifacts together as before; exported manifests retain artifact hashes even if raw files are subsequently unavailable.
+
+## Deduplication and false-positive validation
+
+`exact-evidence-v2` merges only exact within-tool matches of rule, path/line, message, severity, category and confidence, retaining every original observation. Severity/confidence disagreements remain separate. Finding IDs change with the new version for **new scans only**; persisted findings/reviews/reports are not rewritten. Cross-tool equivalence is still deliberately unasserted: same line or CWE alone cannot prove a shared defect. A validated mapping would need independent defect-level fixtures before promotion.
+
+Run the committed deduplication safety corpus:
+
+```bash
+python -m flame.evaluation tests/fixtures/validation/dedup.json --output validation-result.json
+```
+
+It checks exact **group membership**, including distinct same-line rules, cross-tool observations, differing severity/confidence and locations. These are synthetic regression cases, not an empirical accuracy study. The output intentionally has no false-positive percentage when no adjudicated population exists.
+
+For a real frozen study, supply `schemaVersion: flame-validation-v1`, `kind: held_out`, `population`, `samplingProtocol`, `frozenAt`, `scannerProvenance`, and an `alerts` array. Each alert has a unique `id`, `label` (`true_positive`, `false_positive`, `unknown`), and reviewer/evidence references for known adjudications. Retain exact source revisions, scanner images/configuration and case-level evidence at those references. Unknowns are reported separately. Do not tune rules/mappings on the held-out set.
+
+- False-discovery proportion (FDP) is FP/(TP+FP) among adjudicated alerts.
+- Conventional false-positive rate (FPR) is FP/(FP+TN). It is computed only when `negativeCases` explicitly supplies independently established negative cases (`id`, boolean `alerted`, reviewer/evidence references).
+- The evaluator reports the upper endpoint of a two-sided 95% Wilson interval for FDP. Zero observed errors in a tiny sample does not establish a <2% target. A conditional supported-sample flag requires declared held-out metadata, no unknown alerts, and upper bound below 2%.
+- Dataset and evaluator fingerprints accompany results. Metadata alone cannot prove representative sampling, independent adjudication or the truth of case labels: technical validation reviewers must establish those properties. Reports never turn this flag into a universal scanner accuracy claim.
+
+**The project's <2% target remains unproven until an agreed, representative, independently adjudicated study is supplied.** Functional scanner tests, deduplication regression success and a false-positive review dropdown do not establish it. Agree whether FDP or FPR governs the milestone before interpreting its threshold.

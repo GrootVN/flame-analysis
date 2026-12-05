@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
 from . import runner
-from .findings import export_report
+from .evidence import canonical
 from .github import GitHub, repository_name, validate_scope
 from .store import Conflict, Store, TERMINAL, now
 from .worker import Worker
@@ -63,6 +63,32 @@ class ReviewInput(BaseModel):
     status: Literal["unreviewed", "confirmed", "false_positive", "accepted_risk"]
     note: str = Field(default="", max_length=4000)
     version: int = Field(ge=0)
+
+
+def effective_config(config):
+    data = config.model_dump()
+    if config.analysisType == "combined" and not config.analysisTypes:
+        raise ValueError("Use analysisTypes to select the checks for a combined analysis")
+    requested = set(config.analysisTypes or [config.analysisType])
+    types = [key for key in WORKFLOWS if key in requested]
+    if "source" in types and config.language is None:
+        raise ValueError("Select a source language")
+    compatible = [key for key, tool in runner.TOOLS.items() if tool["analysisType"] in types
+                  and (tool["analysisType"] != "source" or tool["language"] == config.language)]
+    data["toolIds"] = compatible if config.mode == "default" else sorted(set(config.toolIds))
+    if not data["toolIds"]:
+        raise ValueError("Select at least one scanner")
+    if not set(data["toolIds"]).issubset(compatible):
+        raise ValueError("Selected scanners are incompatible with the requested workflow or source language")
+    if any(not any(runner.TOOLS[tool]["analysisType"] == kind for tool in data["toolIds"]) for kind in types):
+        raise ValueError("Select at least one compatible scanner for each selected check")
+    if "source" not in types:
+        data["language"] = None
+    data["analysisTypes"] = types
+    data["analysisType"] = types[0] if len(types) == 1 else "combined"
+    data["coverage"] = coverage_for(types)
+    return data
+
 
 
 def create_app(directory=None, start_worker=True, access_token=None, public_origin=None):
@@ -150,33 +176,9 @@ def create_app(directory=None, start_worker=True, access_token=None, public_orig
         finally:
             github.close()
 
-    def effective(config):
-        data = config.model_dump()
-        if config.analysisType == "combined" and not config.analysisTypes:
-            raise ValueError("Use analysisTypes to select the checks for a combined analysis")
-        requested = set(config.analysisTypes or [config.analysisType])
-        types = [key for key in WORKFLOWS if key in requested]
-        if "source" in types and config.language is None:
-            raise ValueError("Select a source language")
-        compatible = [key for key, tool in runner.TOOLS.items() if tool["analysisType"] in types
-                      and (tool["analysisType"] != "source" or tool["language"] == config.language)]
-        data["toolIds"] = compatible if config.mode == "default" else sorted(set(config.toolIds))
-        if not data["toolIds"]:
-            raise ValueError("Select at least one scanner")
-        if not set(data["toolIds"]).issubset(compatible):
-            raise ValueError("Selected scanners are incompatible with the requested workflow or source language")
-        if any(not any(runner.TOOLS[tool]["analysisType"] == kind for tool in data["toolIds"]) for kind in types):
-            raise ValueError("Select at least one compatible scanner for each selected check")
-        if "source" not in types:
-            data["language"] = None
-        data["analysisTypes"] = types
-        data["analysisType"] = types[0] if len(types) == 1 else "combined"
-        data["coverage"] = coverage_for(types)
-        return data
-
     @app.post("/api/validate")
     def validate(config: ScanInput):
-        data = effective(config)
+        data = effective_config(config)
         github = GitHub()
         try:
             image = runner.image_id()
@@ -188,7 +190,7 @@ def create_app(directory=None, start_worker=True, access_token=None, public_orig
 
     @app.post("/api/scans", status_code=202)
     def create_scan(config: ScanInput, idempotency_key: str = Header(min_length=1, max_length=200)):
-        return store.create(effective(config), idempotency_key)
+        return store.create(effective_config(config), idempotency_key)
 
     @app.get("/api/scans")
     def list_scans(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
@@ -232,28 +234,31 @@ def create_app(directory=None, start_worker=True, access_token=None, public_orig
 
     @app.patch("/api/scans/{scan_id}/findings/{finding_id}/review")
     def review(scan_id: str, finding_id: str, input: ReviewInput):
-        result = {}
-        def change(doc):
-            if doc["state"] not in TERMINAL:
-                raise Conflict("Review is available after the scan finishes")
-            finding = next((f for f in doc["findings"] if f["id"] == finding_id), None)
-            if finding is None:
-                raise KeyError(finding_id)
-            if finding["review"]["version"] != input.version:
-                raise Conflict("This review changed. Refresh before saving again.")
-            result.update(status=input.status, note=input.note, version=input.version + 1, updatedAt=now(), reviewer="workspace owner")
-            finding["review"] = result
-        store.update(scan_id, change)
-        return result
+        return store.review(scan_id, finding_id, input.status, input.note, input.version)
+
+    @app.get("/api/scans/{scan_id}/findings/{finding_id}/review/history")
+    def review_history(scan_id: str, finding_id: str, after: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=100)):
+        return {"items": store.reviews(scan_id, finding_id, after, limit)}
+
+    def report_response(saved, format):
+        import hashlib
+        payload = canonical(saved['manifest']) if format == 'json' else saved[format]
+        return Response(payload, media_type={'text': 'text/plain', 'csv': 'text/csv', 'json': 'application/json'}[format],
+                        headers={'Content-Disposition': f"attachment; filename=flame-{saved['scan_id']}-{saved['id'][:12]}.{'txt' if format == 'text' else format}",
+                                 'ETag': '"' + hashlib.sha256(payload.encode()).hexdigest() + '"',
+                                 'X-Flame-Evidence-ID': saved['id']})
 
     @app.get("/api/scans/{scan_id}/report")
-    def report(scan_id: str, format: Literal["text", "csv"] = "text"):
-        scan = store.get(scan_id)
-        if scan["state"] not in TERMINAL:
-            raise Conflict("Reports are available after the scan finishes")
-        extension = "csv" if format == "csv" else "txt"
-        return Response(export_report(scan, format), media_type="text/csv" if format == "csv" else "text/plain",
-                        headers={"Content-Disposition": f'attachment; filename="flame-{scan_id}.{extension}"'})
+    def report(scan_id: str, format: Literal['text', 'csv', 'json'] = 'text'):
+        return report_response(store.save_report(scan_id), format)
+
+    @app.get("/api/scans/{scan_id}/reports")
+    def reports(scan_id: str, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
+        return {'items': store.reports(scan_id, limit, offset)}
+
+    @app.get("/api/scans/{scan_id}/reports/{report_id}")
+    def saved_report(scan_id: str, report_id: str, format: Literal['text', 'csv', 'json'] = 'json'):
+        return report_response(store.report(scan_id, report_id), format)
 
     @app.get("/api/scans/{scan_id}/raw/{artifact}")
     def raw(scan_id: str, artifact: str):

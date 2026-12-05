@@ -147,7 +147,7 @@ async function openScan(id) {
   $('tool-filter').innerHTML = '<option value="">All scanners</option>' + scan.toolIds.map(id => `<option value="${esc(id)}">${esc(tools.find(t => t.id === id)?.name || id)}</option>`).join('');
   $('search').value = ''; $('review-filter').value = ''; $('tool-filter').value = '';
   renderScan();
-  await Promise.all([loadFindings(), loadEvents(), history()]);
+  await Promise.all([loadFindings(), loadEvents(), history(), loadSavedReports()]);
 }
 
 function renderScan() {
@@ -175,7 +175,7 @@ function renderScan() {
   }).join('');
   $('warnings').hidden = !scan.warnings.length; $('warnings').textContent = scan.warnings.join(' ');
   $('versions').textContent = scan.scannerVersions ? `Versions: ${scan.scannerVersions.replaceAll('\n', ' · ')} / ${scan.scannerImage.slice(0, 19)}` : '';
-  $('export-csv').disabled = !done; $('export-text').disabled = !done;
+  $('export-csv').disabled = !done; $('export-text').disabled = !done; $('export-json').disabled = !done;
   $('raw-artifacts').replaceChildren();
   if (done) for (const run of scan.toolRuns.filter(run => run.artifactsAvailable !== false)) for (const stream of ['stdout', 'stderr']) {
     const button = document.createElement('button'); button.className = 'secondary'; button.textContent = `${run.tool}.${stream}`;
@@ -230,7 +230,38 @@ function showFinding(finding) {
   }
   $('review-status').value = finding.review.status; $('review-note').value = finding.review.note; $('review-error').textContent = '';
   $('finding-dialog').showModal();
+  $('review-history').textContent = 'Loading…';
+  reviewAfter = 0; $('more-reviews').hidden = true;
+  action(() => loadReviewHistory(false));
 }
+let reviewAfter = 0, reportOffset = 0;
+async function loadReviewHistory(append = false) {
+  const scanId = active.id, findingId = selected.id;
+  const data = await api(`/scans/${scanId}/findings/${findingId}/review/history?after=${reviewAfter}`);
+  if (active?.id !== scanId || selected?.id !== findingId) return;
+  const lines = data.items.map(item => `${item.current.updatedAt} · ${item.actor.id} · version ${item.current.version}\n${item.previous.status} → ${item.current.status}\n${item.current.note}`);
+  if (!append) $('review-history').textContent = lines.join('\n\n') || 'No edits recorded since history was enabled.';
+  else $('review-history').textContent += '\n\n' + lines.join('\n\n');
+  if (data.items.length) reviewAfter = data.items.at(-1).sequence;
+  $('more-reviews').hidden = data.items.length < 100;
+}
+$('more-reviews').onclick = () => action(() => loadReviewHistory(true));
+async function loadSavedReports(append = false) {
+  const scanId = active?.id;
+  if (!scanId) return;
+  if (!append) { reportOffset = 0; $('saved-reports').replaceChildren(); }
+  const data = await api(`/scans/${scanId}/reports?offset=${reportOffset}`);
+  if (active?.id !== scanId) return;
+  if (!append && !data.items.length) $('saved-reports').textContent = 'No saved reports yet.';
+  for (const item of data.items) {
+    const button = document.createElement('button'); button.className = 'secondary';
+    button.textContent = `${new Date(item.created_at).toLocaleString()} · ${item.id.slice(0, 12)}`;
+    button.onclick = () => action(() => download(`/scans/${scanId}/reports/${item.id}?format=json`, `flame-evidence-${item.id}.json`));
+    $('saved-reports').append(button);
+  }
+  reportOffset += data.items.length; $('more-reports').hidden = data.items.length < 50;
+}
+$('more-reports').onclick = () => action(() => loadSavedReports(true));
 $('close-detail').onclick = () => $('finding-dialog').close();
 $('review-form').onsubmit = async event => {
   event.preventDefault(); $('save-review').disabled = true;
@@ -261,7 +292,10 @@ async function download(path, filename) {
   const blob = await api(path, {download:true}), url = URL.createObjectURL(blob), link = document.createElement('a');
   link.href = url; link.download = filename; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-for (const format of ['text', 'csv']) $('export-' + format).onclick = () => action(() => download(`/scans/${active.id}/report?format=${format}`, `flame-${active.id}.${format === 'csv' ? 'csv' : 'txt'}`));
+for (const format of ['text', 'csv', 'json']) $('export-' + format).onclick = () => action(async () => {
+  await download(`/scans/${active.id}/report?format=${format}`, `flame-${active.id}.${format === 'text' ? 'txt' : format}`);
+  await loadSavedReports();
+});
 
 async function refresh() {
   if (polling) return;

@@ -3,14 +3,16 @@ import threading
 import time
 
 from . import runner
+from .evidence import application_provenance
 from .findings import consolidate, parse_output
 from .github import GitHub
 from .store import TERMINAL
 from .workflows import WORKFLOWS, coverage_for, eligible_files, selected_checks
 
 class Worker:
-    def __init__(self, store):
+    def __init__(self, store, github_factory=None):
         self.store = store
+        self.github_factory = github_factory
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self.loop, daemon=True)
 
@@ -52,7 +54,7 @@ class Worker:
         workspace = self.store.directory / "work" / scan_id
         source = workspace / "source"
         artifacts = self.store.directory / "artifacts" / scan_id
-        github = GitHub()
+        github = (self.github_factory or GitHub)()
         tool_runs = []
         types = selected_checks(scan)
         files_by_check = {}
@@ -75,9 +77,12 @@ class Worker:
             self.store.update(scan_id, lambda doc: doc.update(toolRuns=tool_runs, checkRuns=checks))
 
         try:
+            self.store.update(scan_id, lambda doc: doc.update(applicationProvenance=application_provenance()))
             workspace.mkdir(parents=True)
             artifacts.mkdir(parents=True)
             target = github.resolve(scan["repository"], scan["revision"])
+            if scan.get('expectedCommit') and target['commit'] != scan['expectedCommit']:
+                raise ValueError('Resolved commit does not match the required PR head SHA')
             self.store.update(scan_id, lambda doc: doc.update(target))
             self.store.event(scan_id, "checkout", f'Fetching immutable commit {target["commit"]}')
             github.snapshot(target["repository"], target["commit"], source, lambda: self.cancelled(scan_id))

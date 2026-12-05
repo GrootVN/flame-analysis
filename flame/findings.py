@@ -160,14 +160,14 @@ def consolidate(observations):
     """Merge exact equivalents only; cross-tool rule equivalence is deliberately deferred."""
     grouped = {}
     for observation in observations:
-        key = json.dumps([observation[k] for k in ("tool", "rule", "path", "line", "message")])
+        key = json.dumps([observation.get(k) for k in ("tool", "rule", "path", "line", "message", "severity", "category", "confidence")])
         if key not in grouped:
             grouped[key] = {
                 "id": hashlib.sha256(key.encode()).hexdigest()[:24],
                 **{k: observation[k] for k in ("path", "line", "rule", "category", "message", "severity")},
                 "observations": [], "review": {"status": "unreviewed", "note": "", "version": 0},
-                "consolidationVersion": "exact-rule-message-v1",
-                "groupingReason": "Exact scanner, rule, file, line, and message match",
+                "consolidationVersion": "exact-evidence-v2",
+                "groupingReason": "Exact scanner, rule, location, message, severity, category and confidence; no inferred cross-tool equivalence",
             }
         grouped[key]["observations"].append(observation)
     return sorted(grouped.values(), key=lambda f: (f["path"], f["line"] or 0, f["id"]))
@@ -183,6 +183,11 @@ def spreadsheet_cell(value):
 def export_report(scan, format):
     findings = scan.get("findings", [])
     metadata = {
+        "scanId": scan.get("id", "unknown"), "evidenceId": scan.get("evidenceId", "unsaved"),
+        "scannerImage": scan.get("scannerImage", "unknown"), "scannerVersions": scan.get("scannerVersions", "unknown"),
+        "applicationProvenance": json.dumps(scan.get("applicationProvenance", {"status": "unknown legacy scan"}), sort_keys=True),
+        "configuration": json.dumps({k: scan.get(k) for k in ('subdirectory', 'language', 'mode', 'toolIds', 'groupBy')}, sort_keys=True),
+        "groupingVersions": json.dumps(sorted({f.get('consolidationVersion', 'unknown') for f in findings})),
         "repository": scan["repository"], "requestedRevision": scan["revision"],
         "commit": scan.get("commit", ""), "outcome": scan["state"],
         "generatedFromUpdatedAt": scan["updatedAt"], "tools": json.dumps(scan.get("toolRuns", [])),
@@ -202,8 +207,8 @@ def export_report(scan, format):
         return "\n".join(lines)
     stream = io.StringIO(newline="")
     writer = csv.writer(stream)
-    context = [metadata[key] for key in ("analysisType", "scope", "limitations", "nextSteps", "checks")]
-    writer.writerow(["record", "repository", "commit", "outcome", "path", "line", "rule", "severity", "message", "tools", "review", "note", "analysis_type", "scope", "limitations", "next_steps", "check_outcomes"])
+    context = [metadata[key] for key in ("analysisType", "scope", "limitations", "nextSteps", "checks", "scanId", "evidenceId", "scannerImage", "scannerVersions", "applicationProvenance", "configuration", "groupingVersions")]
+    writer.writerow(["record", "repository", "commit", "outcome", "path", "line", "rule", "severity", "message", "tools", "review", "note", "analysis_type", "scope", "limitations", "next_steps", "check_outcomes", "scan_id", "evidence_id", "scanner_image", "scanner_versions", "application_provenance", "configuration", "grouping_versions"])
     writer.writerow([spreadsheet_cell(v) for v in ["summary", metadata["repository"], metadata["commit"], metadata["outcome"], "", "", "", "", metadata["warnings"], metadata["tools"], "", metadata["generatedFromUpdatedAt"], *context]])
     for f in findings:
         writer.writerow([spreadsheet_cell(v) for v in ["finding", metadata["repository"], metadata["commit"], metadata["outcome"], f["path"], f["line"], f["rule"], f["severity"], f["message"], ",".join(sorted({o["tool"] for o in f["observations"]})), f["review"]["status"], f["review"]["note"], *context]])

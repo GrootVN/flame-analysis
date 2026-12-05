@@ -1,0 +1,205 @@
+{
+  "schemaVersion": "flame-validation-v1",
+  "kind": "regression",
+  "alerts": [],
+  "dedupCases": [
+    {
+      "id": "exact-repeat",
+      "observations": [
+        {
+          "tool": "cppcheck",
+          "rule": "bufferAccessOutOfBounds",
+          "path": "example.c",
+          "line": 4,
+          "message": "Overflow",
+          "category": "CWE-788",
+          "severity": "error",
+          "original": "<error/>"
+        },
+        {
+          "tool": "cppcheck",
+          "rule": "bufferAccessOutOfBounds",
+          "path": "example.c",
+          "line": 4,
+          "message": "Overflow",
+          "category": "CWE-788",
+          "severity": "error",
+          "original": "<error/>"
+        }
+      ],
+      "groups": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "distinct-rule-same-line",
+      "observations": [
+        {
+          "tool": "cppcheck",
+          "rule": "bufferAccessOutOfBounds",
+          "path": "example.c",
+          "line": 4,
+          "message": "Overflow",
+          "category": "CWE-788",
+          "severity": "error",
+          "original": "<error/>"
+        },
+        {
+          "tool": "cppcheck",
+          "rule": "other",
+          "path": "example.c",
+          "line": 4,
+          "message": "Overflow",
+          "category": "CWE-788",
+          "severity": "error",
+          "original": "<error/>"
+        }
+      ],
+      "groups": [
+        [
+          0
+        ],
+        [
+          1
+        ]
+      ]
+    },
+    {
+      "id": "cross-tool-is-not-proof",
+      "observations": [
+        {
+          "tool": "cppcheck",
+          "rule": "bufferAccessOutOfBounds",
+          "path": "example.c",
+          "line": 4,
+          "message": "Overflow",
+          "category": "CWE-788",
+          "severity": "error",
+          "original": "<error/>"
+        },
+        {
+          "tool": "flawfinder",
+          "rule": "strcpy",
+          "path": "example.c",
+          "line": 4,
+          "message": "Overflow",
+          "category": "CWE-788",
+          "severity": "error",
+          "original": "<error/>"
+        }
+      ],
+      "groups": [
+        [
+          0
+        ],
+        [
+          1
+        ]
+      ]
+    },
+    {
+      "id": "different-severity-retained",
+      "observations": [
+        {
+          "tool": "cppcheck",
+          "rule": "bufferAccessOutOfBounds",
+          "path": "example.c",
+          "line": 4,
+          "message": "Overflow",
+          "category": "CWE-788",
+          "severity": "error",
+          "original": "<error/>"
+        },
+        {
+          "tool": "cppcheck",
+          "rule": "bufferAccessOutOfBounds",
+          "path": "example.c",
+          "line": 4,
+          "message": "Overflow",
+          "category": "CWE-788",
+          "severity": "warning",
+          "original": "<error/>"
+        }
+      ],
+      "groups": [
+        [
+          0
+        ],
+        [
+          1
+        ]
+      ]
+    },
+    {
+      "id": "different-confidence-retained",
+      "observations": [
+        {
+          "tool": "cppcheck",
+          "rule": "bufferAccessOutOfBounds",
+          "path": "example.c",
+          "line": 4,
+          "message": "Overflow",
+          "category": "CWE-788",
+          "severity": "error",
+          "original": "<error/>",
+          "confidence": "HIGH"
+        },
+        {
+          "tool": "cppcheck",
+          "rule": "bufferAccessOutOfBounds",
+          "path": "example.c",
+          "line": 4,
+          "message": "Overflow",
+          "category": "CWE-788",
+          "severity": "error",
+          "original": "<error/>",
+          "confidence": "LOW"
+        }
+      ],
+      "groups": [
+        [
+          0
+        ],
+        [
+          1
+        ]
+      ]
+    },
+    {
+      "id": "different-location",
+      "observations": [
+        {
+          "tool": "cppcheck",
+          "rule": "bufferAccessOutOfBounds",
+          "path": "example.c",
+          "line": 4,
+          "message": "Overflow",
+          "category": "CWE-788",
+          "severity": "error",
+          "original": "<error/>"
+        },
+        {
+          "tool": "cppcheck",
+          "rule": "bufferAccessOutOfBounds",
+          "path": "example.c",
+          "line": 5,
+          "message": "Overflow",
+          "category": "CWE-788",
+          "severity": "error",
+          "original": "<error/>"
+        }
+      ],
+      "groups": [
+        [
+          0
+        ],
+        [
+          1
+        ]
+      ]
+    }
+  ]
+}
