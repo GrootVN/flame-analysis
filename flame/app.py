@@ -191,8 +191,9 @@ def create_app(directory=None, start_worker=True, access_token=None, public_orig
         return store.create(effective(config), idempotency_key)
 
     @app.get("/api/scans")
-    def list_scans(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
-        return {"items": store.list(limit, offset), "nextOffset": offset + limit}
+    def list_scans(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+                   view: Literal["all", "latest", "active"] = "all"):
+        return {"items": store.list(limit, offset, view=view), "nextOffset": offset + limit}
 
     @app.get("/api/scans/{scan_id}")
     def scan_detail(scan_id: str):

@@ -67,18 +67,34 @@ $('language').onchange = () => renderTools(true);
 $('analysis-type').onchange = () => renderTools(true);
 $('tool-options').onchange = selectionSummary;
 
+let activityIds = new Set();
+function scanButton(scan) {
+  const button = document.createElement('button');
+  button.dataset.scanId = scan.id;
+  button.className = active?.id === scan.id ? 'selected' : '';
+  button.title = `${scan.revision || 'Default branch'} · ${scan.subdirectory || 'Entire repository'}`;
+  button.innerHTML = `${esc(scan.repository)}<small>${esc(scan.state)} · ${esc(scanChecks(scan).join(' + '))} · ${new Date(scan.createdAt).toLocaleDateString()}</small>`;
+  button.onclick = () => action(() => openScan(scan.id));
+  return button;
+}
+
+async function activity() {
+  const data = await api('/scans?view=active&limit=100');
+  const ids = new Set(data.items.map(scan => scan.id));
+  const finished = [...activityIds].some(id => !ids.has(id));
+  activityIds = ids;
+  $('activity').replaceChildren(...data.items.map(scanButton));
+  $('activity').hidden = $('activity-label').hidden = data.items.length === 0;
+  return finished;
+}
+
 async function history(append = false) {
   if (!append) historyOffset = 0;
-  const data = await api(`/scans?limit=20&offset=${historyOffset}`);
+  await activity();
+  const data = await api(`/scans?view=latest&limit=20&offset=${historyOffset}`);
   if (!append) $('history').replaceChildren();
-  if (!data.items.length && !append) $('history').innerHTML = '<p class="muted">Your analyses will appear here.</p>';
-  for (const scan of data.items) {
-    const button = document.createElement('button');
-    button.className = active?.id === scan.id ? 'selected' : '';
-    button.innerHTML = `${esc(scan.repository)}<small>${esc(scan.state)} · ${esc(scanChecks(scan).join(' + '))} · ${new Date(scan.createdAt).toLocaleDateString()}</small>`;
-    button.onclick = () => action(() => openScan(scan.id));
-    $('history').append(button);
-  }
+  if (!data.items.length && !append) $('history').innerHTML = '<p class="muted">Final results will appear here after an analysis finishes.</p>';
+  for (const scan of data.items) $('history').append(scanButton(scan));
   historyOffset += data.items.length;
   $('more-history').hidden = data.items.length < 20;
 }
@@ -248,9 +264,12 @@ async function download(path, filename) {
 for (const format of ['text', 'csv']) $('export-' + format).onclick = () => action(() => download(`/scans/${active.id}/report?format=${format}`, `flame-${active.id}.${format === 'csv' ? 'csv' : 'txt'}`));
 
 async function refresh() {
-  if (!active || terminal.has(active.state) || polling) return;
+  if (polling) return;
   polling = true;
   try {
+    const finished = await activity();
+    if (finished) await history();
+    if (!active || terminal.has(active.state)) return;
     const id = active.id, scan = await api('/scans/' + id);
     if (active?.id !== id) return;
     active = scan; renderScan(); await loadEvents();

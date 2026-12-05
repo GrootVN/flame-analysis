@@ -150,7 +150,7 @@ These are the **implemented** single-owner routes. Planned project-scoped routes
 | GET | `/api/revisions?repository=owner/repo` | Default branch and first 100 branches/tags; manual refs accepted |
 | POST | `/api/validate` | Resolve configuration/ref and report image availability |
 | POST | `/api/scans` | Queue scan; requires `Idempotency-Key` header |
-| GET | `/api/scans?limit=50&offset=0` | Paginated history |
+| GET | `/api/scans?limit=50&offset=0` | Paginated scan list: `view=all` (default), `active` (queue/running), or `latest` (latest final result per repository) |
 | GET | `/api/scans/{id}` | Scan summary without finding bodies |
 | POST | `/api/scans/{id}/cancel` | Idempotent cancellation request |
 | GET | `/api/scans/{id}/events?after=0` | Up to 500 persisted sequenced events; UI polls |
@@ -212,6 +212,8 @@ All token holders share one owner's workspace. This is not a multi-tenant deploy
 
 `.flame/flame.sqlite` holds queue/history/findings/reviews; `.flame/artifacts/{scanId}` contains raw output; `.flame/work/{scanId}` is temporary. Checkouts are deleted after runs or recovery. Raw outputs and saved snapshots are retained indefinitely; there is no retention scheduler or delete API. Establish a storage budget before long-running use.
 
+The sidebar separates active jobs from final results. `view=latest` collapses completed/partial/failed runs to the newest submitted finished run per repository (case-insensitive) **before** pagination; active or cancelled runs do not replace a final result. Updating an old review does not promote that old run. This is a presentation change: existing records, reviews, raw artifacts and direct report links remain stored, and `view=all` remains available for existing API clients.
+
 The queue survives restart. Waiting jobs resume; interrupted active jobs become failed and are not silently retried. Startup removes orphan containers/workspaces. A filesystem lock enforces the single-process model; distributed worker leases are future work.
 
 Back up SQLite and artifact directories together with the application stopped. Restore both into the data directory, start one instance, and verify saved history and a report. For a development reset, stop the app and move its data directory aside. Do not commit scan data or source evidence.
@@ -231,7 +233,7 @@ python -m unittest discover -s tests -v
 node --check static/app.js
 ```
 
-Node.js is only needed for the syntax check. The regular suite runs 39 unit/API tests and skips eight optional real-container tests. After building the scanner image:
+Node.js is only needed for the syntax check. The regular suite runs 41 unit/API tests and skips eight optional real-container tests. After building the scanner image:
 
 ```bash
 FLAME_RUN_DOCKER_TESTS=1 python -m unittest discover -s tests -p test_containers.py -v
@@ -248,11 +250,14 @@ python tests/browser_acceptance.py
 python tests/browser_languages.py
 python tests/browser_workflows.py
 python tests/browser_multiple.py
+python tests/browser_history.py
 ```
+
+The history browser check uses an isolated temporary database with no scanner execution or new live workspace records/screenshots.
 
 Set `CHROMIUM_PATH` for an existing browser executable, `FLAME_TEST_URL` for another server address, and `FLAME_ACCESS_TOKEN` for a protected test target. Screenshots/reports are written to `.flame/acceptance` by default (`FLAME_TEST_OUTPUT` overrides it). Tests create real scans/reviews and require network/Docker. The C/C++ test uses `david-a-wheeler/flawfinder`; the language and workflow tests use public repository fixtures. The deployment Dockerfile fixture is deliberately unsafe and must not be built/deployed.
 
-Verified implementation: 47 unit/API and real-container tests passed. Source browser flows pass for C/C++, Python and shell, including exact source links, reviews, CSV exports and repeat configuration; C/C++ also covers reload persistence, filtering and mobile layout. Credential/deployment browser flows also pass: exclusive tool selection, hidden source-language controls, scope/follow-up on reload and CSV export, repeated workflow settings, exact deployment source links and review, and explicit failure when deployment inputs are absent. Combined-check browser acceptance verifies independent queued analyses, all three checks against one revision, per-check outcomes, preserved source findings when deployment inputs are missing, CSV/reload/repeat settings and mobile layout. Unit tests also preserve retries from clients predating multi-check requests. Real-container tests include risky Kubernetes settings as well as Dockerfiles. The image reports Cppcheck 2.10, Flawfinder 2.0.19, Bandit 1.9.4, ShellCheck 0.9.0, Gitleaks 8.30.1 and Trivy 0.77.0. Findings vary with revisions and tool versions.
+Verified implementation: 49 unit/API and real-container tests passed. Source browser flows pass for C/C++, Python and shell, including exact source links, reviews, CSV exports and repeat configuration; C/C++ also covers reload persistence, filtering and mobile layout. Credential/deployment browser flows also pass: exclusive tool selection, hidden source-language controls, scope/follow-up on reload and CSV export, repeated workflow settings, exact deployment source links and review, and explicit failure when deployment inputs are absent. Combined-check browser acceptance verifies independent queued analyses, all three checks against one revision, per-check outcomes, preserved source findings when deployment inputs are missing, CSV/reload/repeat settings and mobile layout. Unit tests also preserve retries from clients predating multi-check requests. Real-container tests include risky Kubernetes settings as well as Dockerfiles. The image reports Cppcheck 2.10, Flawfinder 2.0.19, Bandit 1.9.4, ShellCheck 0.9.0, Gitleaks 8.30.1 and Trivy 0.77.0. Findings vary with revisions and tool versions.
 
 ## Roadmap
 

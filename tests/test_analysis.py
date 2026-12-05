@@ -152,6 +152,40 @@ class ApiTests(unittest.TestCase):
         history = self.client.get('/api/scans', headers=self.headers).json()['items'][0]
         self.assertEqual(history['findingCount'], 60); self.assertNotIn('findings', history)
 
+    def test_final_history_is_latest_per_repository_and_active_jobs_are_separate(self):
+        store = self.app.state.store
+        def add(key,repository,state):
+            doc = store.create({'repository':repository,'revision':'main'},key)
+            return store.update(doc['id'],lambda saved: saved.update(state=state))
+        old = add('old','owner/repo','completed')
+        latest = add('latest','OWNER/Repo','partial')
+        active = add('running','owner/repo','preparing')
+        other = add('other','owner/other','failed')
+        add('cancelled','owner/cancelled','cancelled')
+        def listing(view):
+            return self.client.get('/api/scans?view='+view,headers=self.headers).json()['items']
+        self.assertEqual([doc['id'] for doc in listing('latest')],[other['id'],latest['id']])
+        self.assertEqual([doc['id'] for doc in listing('active')],[active['id']])
+        self.assertEqual(len(listing('all')),5)
+        # Reopening/reviewing an older result must not promote it to latest.
+        store.update(old['id'],lambda doc: doc.update(warnings=['Reviewed later']))
+        self.assertEqual(listing('latest')[1]['id'],latest['id'])
+        store.update(active['id'],lambda doc: doc.update(state='completed'))
+        self.assertFalse(listing('active'))
+        self.assertEqual(listing('latest')[1]['id'],active['id'])
+        self.assertEqual(self.client.get('/api/scans/'+old['id'],headers=self.headers).status_code,200)
+
+    def test_final_history_paginates_repositories_after_collapsing_runs(self):
+        store = self.app.state.store
+        for repo in ('one','two','three'):
+            for run in range(3):
+                doc = store.create({'repository':'owner/'+repo},repo+str(run))
+                store.update(doc['id'],lambda saved:saved.update(state='completed'))
+        first = self.client.get('/api/scans?view=latest&limit=2',headers=self.headers).json()['items']
+        second = self.client.get('/api/scans?view=latest&limit=2&offset=2',headers=self.headers).json()['items']
+        self.assertEqual([doc['repository'] for doc in first+second],['owner/three','owner/two','owner/one'])
+        self.assertTrue(all('findings' not in doc and doc['findingCount']==0 for doc in first+second))
+
 
 class WorkerTests(unittest.TestCase):
     def test_partial_keeps_successful_zero_findings(self):

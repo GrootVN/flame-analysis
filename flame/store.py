@@ -78,9 +78,19 @@ class Store:
                 raise KeyError(scan_id)
             return json.loads(row[0])
 
-    def list(self, limit=50, offset=0):
+    def list(self, limit=50, offset=0, view="all"):
         with self.transaction() as db:
-            rows = db.execute("SELECT document FROM scans ORDER BY rowid DESC LIMIT ? OFFSET ?", (limit, offset)).fetchall()
+            if view == "latest":
+                # Collapse before pagination; a running job must not hide its previous final result.
+                query = """SELECT document FROM scans WHERE rowid IN (
+                    SELECT MAX(rowid) FROM scans WHERE state IN ('completed','partial','failed')
+                    GROUP BY LOWER(json_extract(document, '$.repository'))
+                    ) ORDER BY rowid DESC LIMIT ? OFFSET ?"""
+            elif view == "active":
+                query = "SELECT document FROM scans WHERE state NOT IN ('completed','partial','failed','cancelled') ORDER BY rowid LIMIT ? OFFSET ?"
+            else:
+                query = "SELECT document FROM scans ORDER BY rowid DESC LIMIT ? OFFSET ?"
+            rows = db.execute(query, (limit, offset)).fetchall()
             docs = [json.loads(row[0]) for row in rows]
             for doc in docs:
                 doc["findingCount"] = len(doc.pop("findings"))

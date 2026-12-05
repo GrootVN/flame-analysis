@@ -10,9 +10,12 @@
     <a class="brand" href="/">✳ <span>FLAME<small>CODE INTELLIGENCE</small></span></a>
     <div class="workspace"><span class="avatar">W</span><div>Wokkah workspace<small>Repository analysis</small></div></div>
     <button id="new-scan" class="nav active">＋ New analysis</button>
-    <div class="nav-label">ANALYSIS HISTORY</div>
-    <div id="history" class="history"><p class="muted">No analyses yet.</p></div>
-    <button id="more-history" class="quiet" hidden>Load older analyses</button>
+    <div id="activity-label" class="nav-label" hidden>IN PROGRESS</div>
+    <div id="activity" class="history activity" hidden></div>
+    <div class="nav-label">FINAL RESULTS</div>
+    <p class="history-hint">Latest finished result per repository.</p>
+    <div id="history" class="history"><p class="muted">No final results yet.</p></div>
+    <button id="more-history" class="quiet" hidden>More repositories</button>
     <div class="sidebar-foot"><span class="dot"></span> Local analysis workspace<small>Public GitHub · C/C++ · Python · Shell</small><button id="change-token" class="quiet">Workspace access</button></div>
   </aside>
   <main>
