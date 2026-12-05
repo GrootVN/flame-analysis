@@ -217,7 +217,7 @@ The application container needs Docker socket access to launch sibling scanner c
 
 `FLAME_DATA_VOLUME` optionally changes the Compose volume name; `FLAME_PORT` changes the published loopback port. Existing host `.flame` histories are separate from this volume and are not migrated automatically. Keep `.env` private; it is excluded from Git and the image build context. App/CLI base image digests are pinned and should be tested when updated.
 
-The Compose acceptance check submits one real three-check analysis against public fixtures, verifies findings/CSV, and can verify persisted results with `--existing` after restarting the app. CI builds both images, runs this lifecycle check, then removes its service containers. Do not remove a user's data volume when stopping the service.
+The Compose acceptance check submits one real three-check analysis against public fixtures, verifies findings/CSV, and can verify persisted results with `--existing` after restarting the app. CI builds both images and uses `tests/compose.ci.yaml` with an isolated fixture-backed worker entrypoint to avoid GitHub's shared-runner API limits. The API, queue, Docker socket, volume-subpath mounts, scanners and restart persistence remain real. That test entrypoint is never included in the production image or normal launcher; actual GitHub downloads were also verified on Windows Docker Desktop. CI removes its service containers after testing. Do not remove a user's data volume when stopping the service.
 
 ### Persistence and recovery
 
