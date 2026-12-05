@@ -1,0 +1,44 @@
+name: Tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - run: node --check static/app.js
+  scanner-containers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: docker build -f scanners.Dockerfile -t flame-scanners:local .
+      - run: FLAME_RUN_DOCKER_TESTS=1 python -m unittest discover -s tests -p test_containers.py -v
+      - run: docker build -t flame-analysis:local .
+      - run: docker compose -f compose.yaml -f tests/compose.ci.yaml up -d --wait flame
+        env:
+          FLAME_ACCESS_TOKEN: ci-local-compose-test
+      - run: python tests/compose_acceptance.py
+        env:
+          FLAME_ACCESS_TOKEN: ci-local-compose-test
+      - run: |
+          docker compose -f compose.yaml -f tests/compose.ci.yaml restart flame
+          docker compose -f compose.yaml -f tests/compose.ci.yaml up -d --wait flame
+        env:
+          FLAME_ACCESS_TOKEN: ci-local-compose-test
+      - run: python tests/compose_acceptance.py --existing
+        env:
+          FLAME_ACCESS_TOKEN: ci-local-compose-test
+      - if: always()
+        run: docker compose -f compose.yaml -f tests/compose.ci.yaml down
+        env:
+          FLAME_ACCESS_TOKEN: ci-local-compose-test

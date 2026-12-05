@@ -1,0 +1,38 @@
+services:
+  scanners:
+    image: flame-scanners:local
+    build:
+      context: .
+      dockerfile: scanners.Dockerfile
+    profiles: [build]
+    network_mode: none
+    command: ["true"]
+
+  flame:
+    image: flame-analysis:local
+    build: .
+    ports:
+      - "127.0.0.1:${FLAME_PORT:-3000}:3000"
+    environment:
+      FLAME_HOST: 0.0.0.0
+      FLAME_DATA_DIR: /flame-data
+      FLAME_SCANNER_IMAGE: flame-scanners:local
+      FLAME_WORK_VOLUME: ${FLAME_DATA_VOLUME:-flame-analysis-data}
+      FLAME_ACCESS_TOKEN: ${FLAME_ACCESS_TOKEN:?Run Start-Flame.ps1 or set FLAME_ACCESS_TOKEN in .env}
+    volumes:
+      - flame-data:/flame-data
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/', timeout=5).close()"]
+      interval: 15s
+      timeout: 6s
+      start_period: 20s
+      retries: 3
+    stop_grace_period: 45s
+
+volumes:
+  flame-data:
+    name: ${FLAME_DATA_VOLUME:-flame-analysis-data}
