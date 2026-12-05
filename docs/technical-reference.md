@@ -198,6 +198,7 @@ Finding queries are paginated with stable ordering. GitHub source links use the 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `FLAME_DATA_DIR` | `.flame` | SQLite/artifact/work directory, relative to launch directory unless absolute |
+| `FLAME_WORK_VOLUME` | unset | Compose data-volume name; mount only `work/{scanId}/source` into each scanner via Docker Engine 26+ `volume-subpath`; unset keeps the direct-Python bind mount |
 | `FLAME_SCANNER_IMAGE` | `flame-scanners:local` | Scanner image; each run pins its resolved image ID |
 | `FLAME_HOST` | `127.0.0.1` | Listen address |
 | `PORT` | `3000` | HTTP port |
@@ -207,6 +208,16 @@ Finding queries are paginated with stable ordering. GitHub source links use the 
 Use `python -m flame`, which refuses non-loopback binding without a token. An embedding deployment must enforce this requirement itself. For remote use, configure a token and TLS through an authenticated reverse proxy. If its public origin differs from the upstream Host, set `FLAME_PUBLIC_ORIGIN` to the exact browser-facing origin and restart. Only that explicitly configured origin and the direct request origin are accepted; `Forwarded`/`X-Forwarded-Host` do not grant trust. This does not enable wildcard CORS or bypass the token. Static UI files are public; configured token checks protect `/api/` routes. The browser stores its token in sessionStorage and sends it in Authorization headers. Tokens should not appear in URLs, logs, artifacts, or version control.
 
 All token holders share one owner's workspace. This is not a multi-tenant deployment. Linux/WSL2 is required for the filesystem lock; run one process per data directory.
+
+### Local Docker deployment
+
+`Dockerfile` builds the Python 3.12 app plus Docker CLI; `compose.yaml` binds `127.0.0.1:${FLAME_PORT:-3000}`, mounts the Docker socket and named `flame-analysis-data` volume, health-checks the UI, and restarts unless explicitly stopped. `Start-Flame.ps1` checks a Linux Engine 26+, preserves existing settings, generates a local token in ignored `.env` when absent, builds both images and waits for startup. No native Windows Python/WSL distribution is used by this option.
+
+The application container needs Docker socket access to launch sibling scanner containers; that socket grants Docker-administrator capabilities to this trusted local service. It is not exposed to scanners. Scanner mounts use **volume-subpath** to select just the current extracted checkout, preserving `/src` paths, read-only access and existing non-root/no-network/resource restrictions. Mounting the whole data volume into scanners would expose other jobs, the database and artifacts, so it is deliberately avoided. The direct-Python path retains its original host bind mount.
+
+`FLAME_DATA_VOLUME` optionally changes the Compose volume name; `FLAME_PORT` changes the published loopback port. Existing host `.flame` histories are separate from this volume and are not migrated automatically. Keep `.env` private; it is excluded from Git and the image build context. App/CLI base image digests are pinned and should be tested when updated.
+
+The Compose acceptance check submits one real three-check analysis against public fixtures, verifies findings/CSV, and can verify persisted results with `--existing` after restarting the app. CI builds both images, runs this lifecycle check, then removes its service containers. Do not remove a user's data volume when stopping the service.
 
 ### Persistence and recovery
 
@@ -233,7 +244,7 @@ python -m unittest discover -s tests -v
 node --check static/app.js
 ```
 
-Node.js is only needed for the syntax check. The regular suite runs 41 unit/API tests and skips eight optional real-container tests. After building the scanner image:
+Node.js is only needed for the syntax check. The regular suite runs 43 unit/API tests and skips eight optional real-container tests. After building the scanner image:
 
 ```bash
 FLAME_RUN_DOCKER_TESTS=1 python -m unittest discover -s tests -p test_containers.py -v
@@ -257,7 +268,7 @@ The history browser check uses an isolated temporary database with no scanner ex
 
 Set `CHROMIUM_PATH` for an existing browser executable, `FLAME_TEST_URL` for another server address, and `FLAME_ACCESS_TOKEN` for a protected test target. Screenshots/reports are written to `.flame/acceptance` by default (`FLAME_TEST_OUTPUT` overrides it). Tests create real scans/reviews and require network/Docker. The C/C++ test uses `david-a-wheeler/flawfinder`; the language and workflow tests use public repository fixtures. The deployment Dockerfile fixture is deliberately unsafe and must not be built/deployed.
 
-Verified implementation: 49 unit/API and real-container tests passed. Source browser flows pass for C/C++, Python and shell, including exact source links, reviews, CSV exports and repeat configuration; C/C++ also covers reload persistence, filtering and mobile layout. Credential/deployment browser flows also pass: exclusive tool selection, hidden source-language controls, scope/follow-up on reload and CSV export, repeated workflow settings, exact deployment source links and review, and explicit failure when deployment inputs are absent. Combined-check browser acceptance verifies independent queued analyses, all three checks against one revision, per-check outcomes, preserved source findings when deployment inputs are missing, CSV/reload/repeat settings and mobile layout. Unit tests also preserve retries from clients predating multi-check requests. Real-container tests include risky Kubernetes settings as well as Dockerfiles. The image reports Cppcheck 2.10, Flawfinder 2.0.19, Bandit 1.9.4, ShellCheck 0.9.0, Gitleaks 8.30.1 and Trivy 0.77.0. Findings vary with revisions and tool versions.
+Verified implementation: 51 unit/API and real-container tests passed. Source browser flows pass for C/C++, Python and shell, including exact source links, reviews, CSV exports and repeat configuration; C/C++ also covers reload persistence, filtering and mobile layout. Credential/deployment browser flows also pass: exclusive tool selection, hidden source-language controls, scope/follow-up on reload and CSV export, repeated workflow settings, exact deployment source links and review, and explicit failure when deployment inputs are absent. Combined-check browser acceptance verifies independent queued analyses, all three checks against one revision, per-check outcomes, preserved source findings when deployment inputs are missing, CSV/reload/repeat settings and mobile layout. Unit tests also preserve retries from clients predating multi-check requests. Real-container tests include risky Kubernetes settings as well as Dockerfiles. The image reports Cppcheck 2.10, Flawfinder 2.0.19, Bandit 1.9.4, ShellCheck 0.9.0, Gitleaks 8.30.1 and Trivy 0.77.0. Findings vary with revisions and tool versions.
 
 ## Roadmap
 

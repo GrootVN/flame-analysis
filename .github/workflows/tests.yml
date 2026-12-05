@@ -23,3 +23,22 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: docker build -f scanners.Dockerfile -t flame-scanners:local .
       - run: FLAME_RUN_DOCKER_TESTS=1 python -m unittest discover -s tests -p test_containers.py -v
+      - run: docker build -t flame-analysis:local .
+      - run: docker compose up -d --wait flame
+        env:
+          FLAME_ACCESS_TOKEN: ci-local-compose-test
+      - run: python tests/compose_acceptance.py
+        env:
+          FLAME_ACCESS_TOKEN: ci-local-compose-test
+      - run: |
+          docker compose restart flame
+          docker compose up -d --wait flame
+        env:
+          FLAME_ACCESS_TOKEN: ci-local-compose-test
+      - run: python tests/compose_acceptance.py --existing
+        env:
+          FLAME_ACCESS_TOKEN: ci-local-compose-test
+      - if: always()
+        run: docker compose down
+        env:
+          FLAME_ACCESS_TOKEN: ci-local-compose-test

@@ -1,5 +1,7 @@
 """Credential-free, network-disabled scanner containers."""
 import os
+from pathlib import Path
+import re
 from functools import lru_cache
 import subprocess
 import time
@@ -19,6 +21,20 @@ LANGUAGES = {
     "shell": {"name": "Shell scripts", "extensions": {".sh", ".bash", ".ksh"}},
 }
 MAX_OUTPUT = 8 * 1024 * 1024
+
+
+def source_mount(source):
+    """Mount only this checkout, including when the app runs inside Compose."""
+    volume = os.getenv("FLAME_WORK_VOLUME", "")
+    if not volume:
+        return f"type=bind,src={source},dst=/src,readonly"
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]+", volume):
+        raise ValueError("Invalid FLAME_WORK_VOLUME name")
+    root = Path(os.getenv("FLAME_DATA_DIR", ".flame")).resolve()
+    relative = Path(source).resolve().relative_to(root)
+    if relative == Path("."):
+        raise ValueError("Only a checkout subdirectory may be mounted into a scanner")
+    return f"type=volume,src={volume},dst=/src,volume-subpath={relative.as_posix()},readonly"
 
 
 def docker(*args, **kwargs):
@@ -78,7 +94,7 @@ def execute(scan_id, tool, source, scope, artifact_directory, cancelled, timeout
     common = ["docker", "run", "--rm", "--name", name, "--network=none", "--read-only", "--user", "65534:65534",
               "--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory=512m", "--cpus=1", "--pids-limit=64",
               "--log-driver=none", "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m", "--mount",
-              f"type=bind,src={source},dst=/src,readonly", resolved_image or IMAGE]
+              source_mount(source), resolved_image or IMAGE]
     start = time.monotonic()
     try:
         with output.open("wb") as stdout, errors.open("wb") as stderr:

@@ -2,9 +2,48 @@
 
 Check a public GitHub repository for possible code problems, exposed credentials, or deployment-file mistakes. Review the findings in your browser and download a report. Source checks support **C/C++, Python, and shell scripts**; credential and deployment checks can run alongside source checks.
 
-[Install and open](#install-and-open) · [Run your first scan](#run-your-first-scan) · [Troubleshooting](#troubleshooting) · [Technical reference](docs/technical-reference.md)
+[Run with Docker](#run-locally-with-docker-recommended) · [Run your first scan](#run-your-first-scan) · [Troubleshooting](#troubleshooting) · [Technical reference](docs/technical-reference.md)
 
 The runnable application is on **[feat/repository-analysis](https://github.com/GrootVN/flame-analysis/tree/feat/repository-analysis)** while [pull request #1](https://github.com/GrootVN/flame-analysis/pull/1) is under review. Use the clone command below to get that branch. This is an application you run on your computer; GitHub does not host a running version.
+
+## Run locally with Docker (recommended)
+
+You need **Git and Docker Desktop** with its **Linux engine running** (Docker Engine 26 or newer). No local Python or separate Ubuntu distribution is needed for this option. Install [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) and finish its first-run setup, then open **PowerShell**:
+
+```powershell
+git clone --branch feat/repository-analysis https://github.com/GrootVN/flame-analysis.git
+cd flame-analysis
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Start-Flame.ps1
+```
+
+Already have `C:\dev\flame-analysis`? Update it instead of cloning again:
+
+```powershell
+cd C:\dev\flame-analysis
+git switch feat/repository-analysis
+git pull --ff-only
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Start-Flame.ps1
+```
+
+The launcher builds the app and scanners, starts FLAME in the background, and opens your browser. First-time downloads may take several minutes. Open **http://localhost:3000** in Edge. If prompted, use the `FLAME_ACCESS_TOKEN` value from the locally generated **`.env`** file; keep that file private. The PowerShell execution-policy option applies only to this launcher process.
+
+FLAME listens only on your computer's loopback interface. Docker runs Python and the web server inside the app container. Its shared data volume persists across restarts; each scanner receives only its own read-only checkout subdirectory. The app controls Docker through its socket, so run this trusted management service locally. Scanners receive no Docker socket and have no network access.
+
+**Stop / start again** (from the project folder):
+
+```powershell
+docker compose stop flame
+docker compose up -d --wait flame
+```
+
+You can close PowerShell after starting. Keep Docker Desktop running; closing it or shutting down your PC takes the site offline. `restart: unless-stopped` lets the service return when Docker starts, unless you explicitly stopped it. Your data lives in the **`flame-analysis-data` Docker volume**. `docker compose down` keeps it; avoid `down -v` or deleting the volume if you want to keep results. Earlier Python runs in the host `.flame` folder are separate and are not automatically migrated.
+
+**Update:** run `git pull --ff-only`, then run `Start-Flame.ps1` again. View service errors with `docker compose logs --tail 100 flame`. To use another local port, add `FLAME_PORT=3001` to `.env` before starting; open the URL printed by the launcher.
+
+On Linux/macOS, or to run Compose manually, create a private `.env` containing `FLAME_ACCESS_TOKEN=<your-long-random-token>`, then run `docker compose --profile build build` followed by `docker compose up -d --wait flame`. Docker Engine 26+ and Compose are required. Container data uses a named volume so paths work consistently across hosts.
+
+<details>
+<summary><strong>Alternative: run the Python server directly in Linux/Ubuntu</strong></summary>
 
 ## Before you start
 
@@ -65,6 +104,9 @@ The Docker build downloads and installs the scanners; the first build may take s
 
 Already cloned the repository? Run `git fetch origin`, `git switch feat/repository-analysis`, and `git pull --ff-only` inside its folder before continuing with the virtual-environment commands above.
 
+
+</details>
+
 ## Run your first scan
 
 1. Enter **`david-a-wheeler/flawfinder`** in GitHub repository.
@@ -97,7 +139,7 @@ Deeper source analysis, dependency scanning, runtime/API testing, fuzzing and re
 
 To submit more work, click **New analysis** while a scan runs. Queued and running jobs appear under **In progress**. **Final results** shows one latest finished result per repository, replacing repeated sidebar entries as new runs finish. Each run still has its own settings, results and cancellation control; existing saved reports remain accessible by their links. Analyses and their scanners run **one at a time** to stay within the local resource budget.
 
-## Stop, restart, and update
+## Stop, restart, and update the Python alternative
 
 **Stop:** press **Ctrl+C** in the server terminal.
 
@@ -128,6 +170,7 @@ Rebuilding installs new or updated scanners; restarting alone does not update an
 | `'source' is not recognized` or `fcntl` cannot be imported | You are using Windows Command Prompt/Python. Run the app in Ubuntu through WSL2. |
 | Docker is unknown or cannot connect | Start Docker Desktop/Engine; on Windows enable Ubuntu's WSL integration. Verify `docker info` in Ubuntu. |
 | `python3 -m venv` fails | Install the virtual-environment package for your Python, such as `python3-venv` on Ubuntu. Verify Python is at least 3.12. |
+| Local Docker app fails to start | Run `docker compose logs --tail 100 flame`. Check Docker is using Linux containers and Engine 26+. Re-run the launcher after Docker is ready. |
 | `requirements.txt` is missing | Open the project folder and switch to `feat/repository-analysis`. |
 | A scanner is missing or Start analysis is disabled | Wait for scanner detection. If a tool is missing, rebuild the image and refresh the page. |
 | Port 3000 is occupied | Run `PORT=3001 python -m flame` and open `http://localhost:3001`. |
