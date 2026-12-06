@@ -91,7 +91,7 @@ class WorkflowApiTests(unittest.TestCase):
     def test_incompatible_and_unready_workflows_cannot_be_queued(self):
         for kind, tool in [('secrets','bandit'),('iac','gitleaks'),('source','trivy')]:
             self.assertEqual(self.create(kind, analysisType=kind,mode='custom',toolIds=[tool]).status_code, 400)
-        for kind in ('dependencies','runtime','fuzzing','release','semantic'):
+        for kind in ('runtime','fuzzing','release'):
             self.assertEqual(self.create(kind, analysisType=kind).status_code, 422)
 
     def test_unready_use_cases_expose_missing_prerequisites(self):
@@ -99,8 +99,8 @@ class WorkflowApiTests(unittest.TestCase):
             data = self.client.get('/api/tools').json()
         workflows = {row['id']:row for row in data['workflows']}
         self.assertTrue(workflows['secrets']['available'])
-        self.assertFalse(workflows['dependencies']['available'])
-        self.assertIn('freshness', workflows['dependencies']['description'])
+        self.assertTrue(workflows['dependencies']['available'])
+        self.assertIn('fresh', workflows['dependencies']['description'])
         self.assertIn('harness', workflows['fuzzing']['description'])
 
     def test_report_retains_scope_and_follow_up(self):

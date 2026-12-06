@@ -18,7 +18,8 @@ from .findings import export_report
 from .github import GitHub, repository_name, validate_scope
 from .store import Conflict, Store, TERMINAL, now
 from .worker import Worker
-from .workflows import WORKFLOWS, coverage_for
+from .workflows import WORKFLOWS, INPUT_TYPES, coverage_for
+from .advisories import AdvisoryCatalog
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 
@@ -41,11 +42,12 @@ class ScanInput(BaseModel):
     repository: str = Field(max_length=200)
     revision: str = Field(default="", max_length=200, pattern=r"^[^\x00-\x1f]*$")
     subdirectory: str = Field(default="", max_length=500)
-    analysisType: Literal["source", "secrets", "iac", "combined"] = "source"
-    analysisTypes: list[Literal["source", "secrets", "iac"]] | None = Field(default=None, min_length=1, max_length=3)
+    inputType: Literal['repository'] = 'repository'
+    analysisType: Literal["source", "secrets", "iac", "combined", "dependencies", "semantic"] = "source"
+    analysisTypes: list[Literal["source", "secrets", "iac", "dependencies", "semantic"]] | None = Field(default=None, min_length=1, max_length=5)
     language: Literal["cpp", "python", "shell"] | None = "cpp"
     mode: Literal["default", "custom"] = "default"
-    toolIds: list[Literal["cppcheck", "flawfinder", "bandit", "shellcheck", "gitleaks", "trivy"]] = Field(default_factory=list, max_length=6)
+    toolIds: list[Literal["cppcheck", "flawfinder", "bandit", "shellcheck", "gitleaks", "trivy", "trivy-vuln", "semgrep"]] = Field(default_factory=list, max_length=8)
     groupBy: Literal["file", "type"] = "file"
 
     @field_validator("repository")
@@ -72,7 +74,8 @@ def create_app(directory=None, start_worker=True, access_token=None, public_orig
         raise ValueError("FLAME_PUBLIC_ORIGIN must be one HTTP(S) origin without a path, credentials, query or fragment")
     store = Store(directory or os.getenv("FLAME_DATA_DIR", ".flame"))
     token = os.getenv("FLAME_ACCESS_TOKEN", "") if access_token is None else access_token
-    worker = Worker(store)
+    catalog=AdvisoryCatalog(os.getenv('FLAME_ADVISORY_DIR') or store.directory/'advisories')
+    worker = Worker(store,catalog)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -86,12 +89,14 @@ def create_app(directory=None, start_worker=True, access_token=None, public_orig
                 worker.start()
             yield
         finally:
+            catalog.close()
             if start_worker:
                 worker.close()
             lock.close()
 
     app = FastAPI(title="FLAME Analysis", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.store = store
+    app.state.advisories = catalog
 
     @app.middleware("http")
     async def access(request: Request, call_next):
@@ -139,8 +144,17 @@ def create_app(directory=None, start_worker=True, access_token=None, public_orig
         return {"tools": [{"id": key, **value, "available": key in installed} for key, value in runner.TOOLS.items()],
                 "languages": [{"id": key, "name": value["name"]} for key, value in runner.LANGUAGES.items()],
                 "workflows": [{"id": key, **value} for key, value in WORKFLOWS.items()],
+                "inputTypes":INPUT_TYPES,"advisories":catalog.status(),
                 "publicOnly": True, "javaAvailable": False,
-                "message": "Ready for source, snapshot secret, and Dockerfile/Kubernetes checks" if ready else "Some scanners are missing. Build the image: docker build -f scanners.Dockerfile -t flame-scanners:local ."}
+                "message": "Repository scanners ready. Dependency checks also require a fresh advisory database." if ready else "Some scanners are missing. Rebuild the scanner image to install the current checks."}
+
+    @app.get('/api/advisories')
+    def advisory_status():
+        return catalog.status()
+
+    @app.post('/api/advisories/refresh',status_code=202)
+    def refresh_advisories():
+        return catalog.refresh()
 
     @app.get("/api/revisions")
     def revisions(repository: str):
@@ -156,10 +170,12 @@ def create_app(directory=None, start_worker=True, access_token=None, public_orig
             raise ValueError("Use analysisTypes to select the checks for a combined analysis")
         requested = set(config.analysisTypes or [config.analysisType])
         types = [key for key in WORKFLOWS if key in requested]
-        if "source" in types and config.language is None:
+        if any(kind in types for kind in ('source','semantic')) and config.language is None:
             raise ValueError("Select a source language")
+        if 'semantic' in types and config.language!='python':
+            raise ValueError('The reviewed data-flow profile currently supports Python web frameworks only')
         compatible = [key for key, tool in runner.TOOLS.items() if tool["analysisType"] in types
-                      and (tool["analysisType"] != "source" or tool["language"] == config.language)]
+                      and (tool["language"] is None or tool["language"] == config.language)]
         data["toolIds"] = compatible if config.mode == "default" else sorted(set(config.toolIds))
         if not data["toolIds"]:
             raise ValueError("Select at least one scanner")
@@ -167,7 +183,7 @@ def create_app(directory=None, start_worker=True, access_token=None, public_orig
             raise ValueError("Selected scanners are incompatible with the requested workflow or source language")
         if any(not any(runner.TOOLS[tool]["analysisType"] == kind for tool in data["toolIds"]) for kind in types):
             raise ValueError("Select at least one compatible scanner for each selected check")
-        if "source" not in types:
+        if not any(kind in types for kind in ('source','semantic')):
             data["language"] = None
         data["analysisTypes"] = types
         data["analysisType"] = types[0] if len(types) == 1 else "combined"

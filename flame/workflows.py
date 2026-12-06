@@ -1,5 +1,6 @@
 """User questions and bounded coverage; tool count is not a security verdict."""
 from .config_inputs import candidates
+from .dependency_inputs import inputs
 WORKFLOWS = {
     "source": {
         "name": "Review source code", "available": True,
@@ -20,12 +21,16 @@ WORKFLOWS = {
         "nextSteps": ["Validate the built image and deployed environment separately; those integrations need artifact inputs and current advisory data."],
     },
     "semantic": {
-        "name": "Trace application data-flow vulnerabilities", "available": False,
-        "description": "Needs language/framework inventory, validated rules and source/sink models, build extraction where required, and known vulnerable/clean acceptance cases before adding Semgrep or CodeQL.",
+        "name": "Python web data flow", "available": True,
+        "description": "Reviewed Semgrep rules trace Python web request parameters into SQL statements and file paths.",
+        "limitations": ["Python Flask/FastAPI/Django-style request accessors only; intrafunction analysis, two reviewed rules, no complete interfile/framework or business-logic coverage."],
+        "nextSteps": ["Review modeled sources and sinks for your framework; other languages and CodeQL build extraction need separate validation."],
     },
     "dependencies": {
-        "name": "Assess dependency vulnerabilities", "available": False,
-        "description": "Needs resolved lockfiles/SBOMs, a controlled advisory-database refresh with freshness checks, and explicit unresolved-dependency reporting. A source manifest alone is insufficient.",
+        "name": "Dependency vulnerabilities", "available": True,
+        "description": "Compare resolved npm package-lock v2/v3 inventories with a fresh, pinned Trivy advisory database, offline.",
+        "limitations": ["npm lockfile inventory only, including development packages; no installed/built-image assurance. Other ecosystems, unsupported versions and unresolved inputs are incomplete coverage.", "Requires a separately refreshed advisory database no older than 48 hours, with freshness checked against upstream metadata."],
+        "nextSteps": ["Regenerate inconsistent lockfiles; upgrade vulnerable packages and review advisories. Supply resolved inputs before adding other ecosystems or SBOM analysis."],
     },
     "runtime": {
         "name": "Test a running web application or API", "available": False,
@@ -65,5 +70,16 @@ def eligible_files(directory, analysis_type, language, languages):
         return files
     if analysis_type == "iac":
         return candidates(directory)
+    if analysis_type == "dependencies":
+        return inputs(directory)
+    if analysis_type == "semantic":
+        return [p for p in files if p.suffix == ".py"]
     extensions = languages[language]["extensions"]
     return [p for p in files if p.suffix.lower() in extensions]
+
+
+INPUT_TYPES = [
+    {"id":"repository","name":"Repository","available":True,"description":"Code, resolved dependency lockfiles and deployment configuration.","checks":["source","secrets","iac","dependencies","semantic"]},
+    {"id":"runtime","name":"Running application","available":False,"description":"Requires an authorized staging target, API schema, authentication and resettable test data.","checks":["runtime"]},
+    {"id":"artifact","name":"Built artifact","available":False,"description":"Requires immutable release artifacts, SBOM/provenance and trusted identities; native fuzzing also needs an instrumented harness and corpus.","checks":["release","fuzzing"]},
+]

@@ -23,6 +23,7 @@ def request_identity(config):
     # Coverage is generated metadata. Preserve retries of pre-multicheck requests.
     identity = {key: value for key, value in config.items() if key not in {"coverage", "analysisType", "analysisTypes"}}
     identity["analysisTypes"] = sorted(set(selected_checks(config)))
+    identity.setdefault('inputType','repository')
     return identity
 
 

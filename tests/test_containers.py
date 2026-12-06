@@ -109,6 +109,20 @@ class ContainerTests(unittest.TestCase):
         self.assertTrue(parsed.errors)
         self.assertTrue(any('bad.yaml' in error.get('file','') for error in parsed.errors))
 
+    def test_reviewed_semgrep_pack_finds_tainted_flows_but_not_parameterized_or_fixed_inputs(self):
+        fixtures=Path(__file__).parent/'fixtures'/'scanners'/'python-web'
+        for path in fixtures.glob('*.py'):self.write_source(path.name,path.read_text())
+        self.write_source('.semgrepignore','*.py\n')
+        parsed=self.run_tool('semgrep')
+        self.assertEqual({row['rule'] for row in parsed.observations},{'flame.python.request-to-sql','flame.python.request-to-file'})
+        self.assertTrue(all(row['path']=='vulnerable.py' for row in parsed.observations))
+        self.assertEqual(parsed.assessed_files,2);self.assertFalse(parsed.errors)
+
+    def test_semgrep_syntax_error_is_incomplete_not_clean(self):
+        self.write_source('bad.py','def broken(:\n')
+        parsed=self.run_tool('semgrep')
+        self.assertTrue(parsed.errors)
+
 
 if __name__ == '__main__':
     unittest.main()

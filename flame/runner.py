@@ -14,6 +14,8 @@ TOOLS = {
     "shellcheck": {"name": "ShellCheck", "analysisType": "source", "language": "shell", "parserVersion": "json-wrapper-1"},
     "gitleaks": {"name": "Gitleaks", "analysisType": "secrets", "language": None, "parserVersion": "redacted-json-1"},
     "trivy": {"name": "Trivy configuration", "analysisType": "iac", "language": None, "parserVersion": "misconfig-json-1"},
+    "trivy-vuln": {"name": "Trivy dependencies", "analysisType": "dependencies", "language": None, "parserVersion": "resolved-npm-1"},
+    "semgrep": {"name": "Semgrep Python data flow", "analysisType": "semantic", "language": "python", "parserVersion": "python-web-v1"},
 }
 LANGUAGES = {
     "cpp": {"name": "C / C++", "extensions": {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hxx", ".hh"}},
@@ -37,6 +39,16 @@ def source_mount(source):
     return f"type=volume,src={volume},dst=/src,volume-subpath={relative.as_posix()},readonly"
 
 
+def advisory_mount(root, readonly=True):
+    volume=os.getenv('FLAME_ADVISORY_VOLUME','')
+    if volume:
+        if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]+',volume): raise ValueError('Invalid advisory volume name')
+        mounted=f'type=volume,src={volume},dst=/advisories'
+    else:
+        mounted=f'type=bind,src={root},dst=/advisories'
+    return mounted+(',readonly' if readonly else '')
+
+
 def docker(*args, **kwargs):
     return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=15, **kwargs)
 
@@ -56,7 +68,7 @@ def available_tools(resolved_image):
         result = docker("run", "--rm", "--network=none", "--read-only", "--user", "65534:65534",
                         "--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory=128m", "--pids-limit=32",
                         resolved_image, "sh", "-c",
-                        'for tool in cppcheck flawfinder bandit shellcheck gitleaks trivy; do if command -v "$tool" >/dev/null; then echo "$tool"; fi; done')
+                        'for tool in cppcheck flawfinder bandit shellcheck gitleaks trivy semgrep; do if command -v "$tool" >/dev/null; then echo "$tool"; fi; done; if command -v trivy >/dev/null; then echo trivy-vuln; fi')
         if result.returncode:
             raise ValueError("Could not inspect scanner image capabilities")
         return frozenset(result.stdout.split()) & TOOLS.keys()
@@ -72,7 +84,7 @@ def cleanup(scan_id):
             pass
 
 
-def execute(scan_id, tool, source, scope, artifact_directory, cancelled, timeout=180, resolved_image=None):
+def execute(scan_id, tool, source, scope, artifact_directory, cancelled, timeout=180, resolved_image=None, advisory=None):
     name = f"flame-{scan_id}-{tool}"
     output = artifact_directory / f"{tool}.stdout"
     errors = artifact_directory / f"{tool}.stderr"
@@ -89,12 +101,19 @@ def execute(scan_id, tool, source, scope, artifact_directory, cancelled, timeout
         command = ["python3", "/opt/flame/gitleaks_scan.py", target]
     elif tool == "trivy":
         command = ["python3", "/opt/flame/trivy_scan.py", target]
+    elif tool == 'semgrep':
+        command = ['python3','/opt/flame/semgrep_scan.py',target]
+    elif tool == 'trivy-vuln':
+        if not advisory: raise ValueError('A fresh pinned advisory database is required')
+        command = ['python3','/opt/flame/dependency_scan.py',target,'/advisories/versions/'+advisory['id']]
     else:
         raise ValueError("Unsupported scanner")
     common = ["docker", "run", "--rm", "--name", name, "--network=none", "--read-only", "--user", "65534:65534",
-              "--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory=512m", "--cpus=1", "--pids-limit=64",
+              "--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory="+('1024m' if tool=='semgrep' else '512m'), "--cpus=1", "--pids-limit=64",
               "--log-driver=none", "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m", "--mount",
-              source_mount(source), resolved_image or IMAGE]
+              source_mount(source)]
+    if tool == 'trivy-vuln': common += ['--mount',advisory_mount(Path(advisory['path']).parent.parent)]
+    common.append(resolved_image or IMAGE)
     start = time.monotonic()
     try:
         with output.open("wb") as stdout, errors.open("wb") as stderr:
@@ -137,8 +156,8 @@ def execute(scan_id, tool, source, scope, artifact_directory, cancelled, timeout
 
 def versions(resolved_image):
     result = docker("run", "--rm", "--network=none", "--read-only", "--user", "65534:65534", "--cap-drop=ALL",
-                    "--security-opt=no-new-privileges", "--memory=128m", "--pids-limit=32", resolved_image,
-                    "sh", "-c", 'for tool in cppcheck flawfinder bandit shellcheck gitleaks trivy; do if command -v "$tool" >/dev/null; then echo "$tool:"; "$tool" --version || exit; fi; done')
+                    "--security-opt=no-new-privileges", "--memory=256m", "--pids-limit=32", '--tmpfs','/tmp:rw,noexec,nosuid,size=32m','-e','HOME=/tmp', resolved_image,
+                    "sh", "-c", 'for tool in cppcheck flawfinder bandit shellcheck gitleaks trivy semgrep; do if command -v "$tool" >/dev/null; then echo "$tool:"; "$tool" --version || exit; fi; done')
     if result.returncode:
         raise ValueError("Could not inspect scanner versions")
     return result.stdout.strip()

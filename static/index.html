@@ -34,18 +34,32 @@
           <div class="panel-heading"><h2>New analysis</h2><span class="pill">MANUAL SCAN</span></div>
           <div class="tabs" role="tablist"><button type="button" id="basic-tab" role="tab" aria-selected="true" aria-controls="basic">Basic options</button><button type="button" id="advanced-tab" role="tab" aria-selected="false" aria-controls="advanced">Advanced options</button></div>
           <div id="basic" role="tabpanel" aria-labelledby="basic-tab">
+            <label>What will you analyze?</label>
+            <div id="input-types" class="input-types" role="group" aria-label="Analysis input">
+              <button type="button" data-input-type="repository" aria-pressed="true">Repository<small>Code, dependencies, configuration</small></button>
+              <button type="button" data-input-type="runtime" aria-pressed="false">Running application<small>Staging setup required</small></button>
+              <button type="button" data-input-type="artifact" aria-pressed="false">Built artifact<small>Release inputs required</small></button>
+            </div>
+            <div id="input-prerequisites" class="input-prerequisites" hidden><h3 id="prerequisite-title"></h3><p id="prerequisite-description"></p><ul id="integration-gaps"></ul><p class="hint">These checks cannot run until their inputs and acceptance checks are integrated.</p></div>
+            <div id="repository-options">
             <label for="repository">GitHub repository <span class="required">*</span></label>
             <div class="input-action"><input id="repository" placeholder="owner / repository" required maxlength="200"><button type="button" id="load-revisions" class="secondary">Load revisions</button></div>
             <p class="hint">Enter a public repository name or its GitHub URL.</p>
             <div class="field-row"><div><label for="revision">Branch, tag, or commit</label><input id="revision" list="revisions" placeholder="Default branch" maxlength="200"><datalist id="revisions"></datalist></div><div><label for="subdirectory">Directory <span class="optional">optional</span></label><input id="subdirectory" placeholder="Entire repository" maxlength="500"></div></div>
             <fieldset id="analysis-type" class="check-selection"><legend>What do you want to check? <span class="optional">select one or more</span></legend><label><input type="checkbox" name="check" value="source" checked> Review source code</label><label><input type="checkbox" name="check" value="secrets"> Find exposed credentials</label><label><input type="checkbox" name="check" value="iac"> Review deployment files</label></fieldset>
+            <details id="additional-checks" class="additional-checks"><summary>Additional repository checks</summary><div class="check-selection">
+              <label><input type="checkbox" name="check" value="dependencies"> Dependency vulnerabilities <small>Resolved npm lockfiles</small></label>
+              <label><input type="checkbox" name="check" value="semantic"> Python web data flow <small>Reviewed source/sink rules</small></label>
+            </div></details>
+            <div id="dependency-readiness" class="warning" hidden>Dependency checks need a fresh advisory database. <button type="button" id="manage-database" class="quiet">Manage database</button></div>
             <p id="workflow-help" class="hint"></p><p class="hint">Selected checks share one revision. You can queue another analysis while one runs; analyses and scanners run one at a time.</p>
             <div id="language-field"><label for="language">Source language</label><select id="language"><option value="cpp">C / C++ source</option><option value="python">Python source</option><option value="shell">Shell scripts</option><option disabled>Java — not available in this release</option></select></div>
-            <details><summary>Checks that need future integration</summary><ul id="integration-gaps" class="hint"></ul></details>
             <label for="group-by">Group report by</label><select id="group-by"><option value="file">File name</option><option value="type">Finding type</option></select>
+            </div>
           </div>
           <div id="advanced" role="tabpanel" aria-labelledby="advanced-tab" hidden>
             <label for="mode">Scanner selection</label><select id="mode"><option value="default">Default — tools for all selected checks</option><option value="custom">Custom selection</option></select>
+            <details id="database-settings"><summary>Dependency database</summary><p id="advisory-status" class="hint"></p><button type="button" id="refresh-database" class="secondary">Update advisory database</button><p class="hint">Only the update downloads advisory data. Scans stay offline and pin an immutable database version. Missing/stale data cannot yield a clean assessment.</p></details>
             <div id="tool-options"></div><p class="hint">Each scan records the image and tool versions it uses. Tools run without network access.</p>
           </div>
           <div class="form-footer"><span id="selection-summary" class="muted">Checking scanners…</span><button type="submit" id="run" class="primary" disabled>Start analysis <span>↗</span></button></div>
@@ -57,6 +71,7 @@
       <div class="eyebrow">REPOSITORY ANALYSIS</div><div class="title-row"><h1 id="scan-title"></h1><button id="repeat" class="secondary">Repeat analysis</button></div><p id="scan-meta" class="intro"></p>
       <div class="stats"><div><span>EXECUTION OUTCOME</span><strong id="scan-state">Queued</strong></div><div><span>CANDIDATE FILES</span><strong id="file-count">—</strong></div><div><span>UNIQUE FINDINGS</span><strong id="finding-count">—</strong></div><div><span>SCANNERS COMPLETE</span><strong id="tool-count">0 / 2</strong></div></div>
       <div class="panel coverage"><h2 id="coverage-title">Scope and follow-up</h2><p id="coverage-scope"></p><ul id="coverage-notes"></ul><p class="hint">Execution completed means the selected checks ran. It does not establish that the repository is secure.</p></div>
+      <details class="panel" id="inventory-panel" hidden><summary>Repository inventory</summary><p id="inventory-summary"></p><ul id="inventory-notes" class="hint"></ul></details>
       <div class="panel"><div class="panel-heading"><h2>Execution</h2><button id="cancel" class="secondary">Cancel scan</button></div><div id="check-runs"></div><div id="tool-runs"></div><p id="warnings" class="warning" hidden></p><details><summary>Progress log</summary><pre id="events"></pre></details><p id="versions" class="hint"></p></div>
       <div class="panel results"><div class="panel-heading"><h2>Findings <span id="result-total" class="muted"></span></h2><div class="actions"><button id="export-text" class="secondary">Export text</button><button id="export-csv" class="secondary">Export CSV</button></div></div>
         <div class="filters"><input id="search" aria-label="Search findings" placeholder="Search files, rules, or descriptions…"><select id="review-filter" aria-label="Review status"><option value="">All review states</option><option value="unreviewed">Unreviewed</option><option value="confirmed">Confirmed</option><option value="false_positive">False positive</option><option value="accepted_risk">Accepted risk</option></select><select id="tool-filter" aria-label="Scanner"><option value="">All scanners</option></select><select id="result-group" aria-label="Group findings"><option value="file">By file</option><option value="type">By type</option></select></div>

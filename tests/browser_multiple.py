@@ -21,7 +21,7 @@ with sync_playwright() as p:
     expect(page.locator('#run')).to_be_enabled(timeout=30000)
     for checkbox in page.locator('[name=check]').all(): checkbox.uncheck()
     expect(page.locator('#run')).to_be_disabled()
-    for checkbox in page.locator('[name=check]').all(): checkbox.check()
+    for checkbox in page.locator('#analysis-type [name=check]').all(): checkbox.check()
     page.locator('#language').select_option('python')
     page.locator('#repository').fill('GrootVN/flame-analysis')
     page.locator('#revision').fill('feat/repository-analysis')
