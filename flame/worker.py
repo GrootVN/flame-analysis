@@ -1,4 +1,5 @@
 import shutil
+import os
 import threading
 import time
 from contextlib import nullcontext
@@ -14,7 +15,7 @@ from .advisories import AdvisoryCatalog
 class Worker:
     def __init__(self, store, advisories=None):
         self.store = store
-        self.advisories=advisories or AdvisoryCatalog(store.directory/'advisories')
+        self.advisories=advisories or AdvisoryCatalog(os.getenv('FLAME_ADVISORY_DIR') or store.directory/'advisories')
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self.loop, daemon=True)
 
