@@ -191,9 +191,22 @@ function renderScan() {
   const workflow = workflows.find(w => w.id === kinds[0]);
   const coverage = scan.coverage || {scope: workflow?.description, limitations: workflow?.limitations || [], nextSteps: workflow?.nextSteps || []};
   $('coverage-title').textContent = `${kinds.length > 1 ? kinds.length + ' selected checks' : workflow?.name || 'Source review'} — scope and follow-up`;
-  $('coverage-scope').textContent = coverage.scope || '';
+  const checkScopes = coverage.checks || [];
+  $('coverage-scope').textContent = checkScopes.length > 1 ? 'Expand a check to review its scope, limits and follow-up.' : coverage.scope || '';
   $('coverage-notes').replaceChildren();
-  for (const note of [...(coverage.limitations || []), ...(coverage.nextSteps || [])]) {
+  if (checkScopes.length > 1) {
+    for (const check of checkScopes) {
+      const li = document.createElement('li'); li.className = 'coverage-check';
+      const details = document.createElement('details'), summary = document.createElement('summary');
+      summary.textContent = check.name;
+      const scope = document.createElement('p'); scope.textContent = check.scope;
+      const notes = document.createElement('ul');
+      for (const note of [...check.limitations, ...check.nextSteps]) {
+        const item = document.createElement('li'); item.textContent = note; notes.append(item);
+      }
+      details.append(summary, scope, notes); li.append(details); $('coverage-notes').append(li);
+    }
+  } else for (const note of [...(coverage.limitations || []), ...(coverage.nextSteps || [])]) {
     const li = document.createElement('li'); li.textContent = note; $('coverage-notes').append(li);
   }
   $('inventory-panel').hidden = !scan.inventory;
