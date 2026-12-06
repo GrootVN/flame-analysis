@@ -1,5 +1,6 @@
 """Run only the reviewed local rule pack, without repository suppression files."""
 import json
+import ast
 import os
 from pathlib import Path
 import shutil
@@ -15,8 +16,16 @@ def scan(target):
         raise ValueError('Python data-flow input exceeds this profile\'s file/size budget')
     with tempfile.TemporaryDirectory(prefix='flame-model-') as temporary:
         stage=Path(temporary)
+        input_errors=[];valid=[]
         for path in files:
+            try: ast.parse(path.read_text())
+            except (SyntaxError,UnicodeError,ValueError):
+                input_errors.append({'file':str(path),'reason':'Python syntax is unsupported or malformed; this file was not assessed'})
+                continue
             copied=stage/path.relative_to(target);copied.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(path,copied)
+            valid.append(path)
+        if not valid:
+            return {'results':[],'errors':input_errors or [{'reason':'No supported Python inputs'}],'assessedFiles':0,'rulePack':'flame-python-web-v1'}
         env={**os.environ,'HOME':'/tmp','SEMGREP_SETTINGS_FILE':'/tmp/semgrep-settings.yaml'}
         result=subprocess.run(['semgrep','scan','--json','--quiet','--metrics=off','--disable-version-check',
             '--jobs=1','--timeout=20','--max-memory=768','--disable-nosem','--no-git-ignore','--no-rewrite-rule-ids',
@@ -29,8 +38,8 @@ def scan(target):
             return str(target/path.relative_to(stage))
         for row in data.get('results',[]): row['path']=original(row['path'])
         scanned=[original(path) for path in data.get('paths',{}).get('scanned',[])]
-        errors=list(data.get('errors',[]))
-        for path in files:
+        errors=input_errors+list(data.get('errors',[]))
+        for path in valid:
             if str(path) not in scanned: errors.append({'file':str(path),'reason':'Python file was not assessed by the rule pack'})
         return {'results':data.get('results',[]),'errors':errors,'assessedFiles':len(scanned),'rulePack':'flame-python-web-v1'}
 

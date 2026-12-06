@@ -157,7 +157,7 @@ def execute(scan_id, tool, source, scope, artifact_directory, cancelled, timeout
 def versions(resolved_image):
     result = docker("run", "--rm", "--network=none", "--read-only", "--user", "65534:65534", "--cap-drop=ALL",
                     "--security-opt=no-new-privileges", "--memory=256m", "--pids-limit=32", '--tmpfs','/tmp:rw,noexec,nosuid,size=32m','-e','HOME=/tmp', resolved_image,
-                    "sh", "-c", 'for tool in cppcheck flawfinder bandit shellcheck gitleaks trivy semgrep; do if command -v "$tool" >/dev/null; then echo "$tool:"; "$tool" --version || exit; fi; done')
+                    "sh", "-c", 'for tool in cppcheck flawfinder bandit shellcheck gitleaks trivy semgrep; do if command -v "$tool" >/dev/null; then echo "$tool:"; if [ "$tool" = semgrep ]; then "$tool" --version --disable-version-check --metrics=off || exit; else "$tool" --version || exit; fi; fi; done')
     if result.returncode:
         raise ValueError("Could not inspect scanner versions")
     return result.stdout.strip()
