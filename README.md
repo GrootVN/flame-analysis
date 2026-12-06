@@ -134,7 +134,7 @@ Under **Additional repository checks**:
 
 Before the first dependency scan, open **Advanced options → Dependency database → Update advisory database**. This downloads public advisory data separately. Scans then stay offline, pin an immutable database version and record its timestamp/checksum. Missing, stale or invalid data blocks a clean dependency assessment. Refresh when prompted; normal source/credential/configuration checks do not require this download.
 
-Results include a collapsed **Repository inventory** showing detected languages, framework hints and dependency gaps. Basic setup remains focused on three checks; scanner choices and database maintenance stay in Advanced options.
+Combined-result scope notes are grouped into expandable sections per check, rather than one long warning list. Results include a collapsed **Repository inventory** showing detected languages, framework hints and dependency gaps. Basic setup remains focused on three checks; scanner choices and database maintenance stay in Advanced options.
 
 Every saved result and exported report includes **scope limits and follow-up steps**. Check these before interpreting a result. Confirmed exposed credentials need provider-side revocation/rotation; deleting the source line alone does not resolve exposure.
 
