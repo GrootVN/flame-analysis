@@ -56,7 +56,7 @@ The worker resolves the requested branch/tag/ref during preparation and records 
 - Public GitHub repositories only. The application does not inherit host GitHub credentials.
 - Source is downloaded as an archive; no repository hooks, builds, scripts, submodule recursion, or LFS hydration are performed.
 - Archive limits: 50 MiB downloaded, 100 MiB extracted file data, 20,000 entries. Traversal paths, links, and special files are rejected. Repositories containing symlinks are currently unsupported.
-- Each scanner runs as a non-root user with no network, a read-only source mount/filesystem, no capabilities, and no new privileges. Limits: 512 MiB memory, one CPU, 64 processes, 64 MiB temporary storage, 180 seconds per tool, and bounded stdout/stderr (8 MiB combined threshold; retained streams are individually truncated to 8 MiB after an output-limit failure).
+- Each scanner runs as a non-root user with no network, a read-only source mount/filesystem, no capabilities, and no new privileges. Limits: 512 MiB memory (1 GiB for Semgrep), one CPU, 64 processes, 64 MiB temporary storage, 180 seconds per tool, and bounded stdout/stderr (8 MiB combined threshold; retained streams are individually truncated to 8 MiB after an output-limit failure).
 - The worker needs local Docker access. Containers do not receive the Docker socket or GitHub credentials. The Docker daemon must see the same absolute source paths as the application.
 
 ## Use cases and integration decisions
@@ -67,6 +67,12 @@ The supplied **Software and Code Security Scanner Research and Grading** report 
 
 FLAME's current input is a public repository snapshot, not Git history, a compiled application, a built image, a deployed service, or a released SBOM. Installing a scanner executable does not supply those missing artifacts or complete its use case. Existing source tools retain their language-specific error/pattern roles. No extra general SAST/SCA/IaC engine is added merely to increase finding count.
 
+### Interface structure and approved delivery sequence
+
+Capabilities are organized by **input**, not by scanner brand: Repository, Running application, Built artifact. The repository form keeps three basic checks visible; dependencies and Python data flow are progressively disclosed under Additional repository checks. Database maintenance and custom tool choices stay in Advanced options. Inventory is collapsed in results. Future tool additions must fit an existing question/input group rather than add another unstructured top-level control.
+
+The approved sequence is dependency assessment + static language/framework inventory, bounded web data-flow rules, runtime/API testing, release integrity, then target-specific fuzzing. The first two stages now have implemented repository profiles. The owner confirmed no staging target/schema, native harness or release artifact is available; the remaining stages are gated in UI/API and retain the readiness criteria below. Those are not completed integrations.
+
 ### Available workflows
 
 | User question | Primary tools | Actual scope and completion evidence | Remaining gap |
@@ -74,21 +80,23 @@ FLAME's current input is a public repository snapshot, not Git history, a compil
 | Are there known unsafe source patterns? | Existing Cppcheck/Flawfinder, Bandit or ShellCheck by language | Configured tools executed and their outputs were processed for a pinned revision | No complete framework/interfile analysis, dependency risk, business-logic or runtime assurance |
 | Does this version expose credentials? | Gitleaks only | Snapshot scan with trusted defaults, safe finding metadata and redacted captured output | No history, push protection, live verification, rotation or incident-response automation |
 | Are deployment files misconfigured? | Trivy configuration only | Embedded release checks for Dockerfile/Kubernetes; assessed-file counts and processing diagnostics | No Terraform/Helm resolution, cloud state, built-image vulnerabilities or runtime validation |
+| Are resolved npm packages vulnerable? | Trivy dependency adapter | Validate package-lock v2/v3 + package.json consistency and required resolved edges; assess all locked identities, including dev packages, against a pinned fresh DB | Other ecosystems/manifests, links/ranges and unresolved packages are incomplete; lock inventory is not installed/build coverage |
+| Do modeled request values reach dangerous operations? | Semgrep CE + flame-python-web-v1 | Two local taint rules: Flask args.get, FastAPI query_params.get, Django GET.get → SQL statement argument / open file-path argument | Intrafunction Python accessor model only; no full framework, sanitizer, cross-file or build extraction assurance |
 
-**Non-redundancy decisions:** Trivy's vulnerability, secret and license modes remain off. Gitleaks owns snapshot secret discovery. Trivy owns the bounded deployment-file check. Checkov/KICS are not added in parallel without a demonstrated policy gap. OSV-Scanner and Syft/Grype are not installed alongside an unfinished Trivy SCA workflow. Semgrep/CodeQL need separately validated deeper-analysis coverage rather than an unqualified second run of similar rules.
+**Non-redundancy decisions:** Gitleaks owns credential discovery. Trivy has separate configuration and dependency adapters; only the latter uses a vulnerability database. Its secret/license scanners remain off. Checkov/KICS and OSV/Grype are not installed in parallel without a measured gap. Semgrep adds two reviewed taint-flow questions instead of a general second ruleset duplicating Bandit's pattern checks. CodeQL remains a build/language/licensing-dependent candidate.
 
 Execution state and security coverage are separate. `completed` means the configured checks ran, not that preventing credential leaks, validating a deployment, or certifying a release is resolved. Saved results and text/CSV exports retain `coverage.scope`, `coverage.limitations` and `coverage.nextSteps`. Zero applicable configuration inputs yields an incomplete/failed assessment, not a clean result. No automatic security gate or secure/not-secure score is introduced.
 
 ### Deferred integrations and readiness gates
 
-Users can select any combination of the three available checks. One immutable checkout is shared; compatible tool IDs are deduplicated, and candidate files are counted as a union overall and separately per check. Each selected check requires a scanner in custom mode. Missing inputs fail that check without suppressing other findings; any usable result plus an incomplete check yields an overall partial outcome. Multiple analyses can be queued independently, but the local worker executes one analysis and one scanner at a time.
+Users can select any combination of the five available repository checks. One immutable checkout is shared; compatible tool IDs are deduplicated, and candidate files are counted as a union overall and separately per check. Each selected check requires a scanner in custom mode. Missing inputs fail that check without suppressing other findings; any usable result plus an incomplete check yields an overall partial outcome. Multiple analyses can be queued independently, but the local worker executes one analysis and one scanner at a time.
 
 Unready categories also appear as unavailable workflows in the UI/API. They cannot silently be treated as passed checks.
 
 | Use case | Candidate integration | Required inputs/infrastructure | Completion evidence needed |
 | --- | --- | --- | --- |
-| Framework-aware data-flow vulnerabilities | Semgrep CE with a reviewed offline rule pack, or CodeQL where language/build/licensing fits | Actual language/framework inventory, modeled sources/sinks, rule provenance, build extraction where needed | Known vulnerable and known-clean framework cases, documented rule coverage and scan cost; no automatic dismissal of existing findings |
-| Known vulnerable dependencies | Evaluate one primary engine, initially Trivy; OSV-Scanner or Grype as alternatives for a measured gap | Resolved lockfiles or trusted SBOM, controlled advisory DB refresh/storage and freshness policy, unresolved-version reporting and package identity | Known vulnerable dependency found; clean/unresolved cases distinguished; missing/stale DB blocks a clean assessment |
+| Broader framework-aware data-flow coverage | Extend the reviewed Semgrep pack; CodeQL where language/build/licensing fits | Actual language/framework inventory, modeled sources/sinks, rule provenance, build extraction where needed | Known vulnerable and known-clean framework cases, documented rule coverage and scan cost; no automatic dismissal of existing findings |
+| Other dependency ecosystems / SBOMs | Extend the Trivy adapter first; OSV-Scanner or Grype only for a measured gap | Resolved lockfiles or trusted SBOM, controlled advisory DB refresh/storage and freshness policy, unresolved-version reporting and package identity | Known vulnerable dependency found; clean/unresolved cases distinguished; missing/stale DB blocks a clean assessment |
 | Prevent/respond to credential leaks | Git history/pre-commit or GitHub push protection; optional TruffleHog verification | History/PR context, repository permissions, explicit policy for verification calls and provider-side revocation ownership | Synthetic historical/prevention cases, redacted outputs, incident follow-up tied to an owner; snapshot scan never claims prevention |
 | Broader IaC policy | Extend Trivy input resolution; Checkov/KICS only for a demonstrated policy gap | Terraform modules/plans/variables or Helm dependencies/values, approved fetch policy and unresolved-resource reporting | Vulnerable/compliant and missing-module/variable cases; no silent partial rendering or cloud-state assurance |
 | Built-image/release contents | Trivy image/SBOM; Syft if reusable inventory is needed | Immutable built artifact/image digest, isolated access, exact SBOM linkage and fresh advisory data | Artifact-only dependency found; build/source/SBOM identity mismatch visible; source results not mistaken for image coverage |
@@ -103,7 +111,7 @@ Sources checked for the implemented additions: [Gitleaks commands/configuration/
 
 ## Scanners
 
-The six integrated tools run locally without scanner subscriptions or API keys. Local compute, storage, cloud hosting if used, and [Docker Desktop subscription terms](https://docs.docker.com/subscription/) are separate considerations.
+Seven scanner executables serving eight adapters run locally without scanner subscriptions or API keys. Local compute, storage, cloud hosting if used, and [Docker Desktop subscription terms](https://docs.docker.com/subscription/) are separate considerations.
 
 | Tool and source | Language | Focus | Upstream license | Installation |
 | --- | --- | --- | --- | --- |
@@ -112,7 +120,8 @@ The six integrated tools run locally without scanner subscriptions or API keys. 
 | [Bandit](https://github.com/PyCQA/bandit) | Python | Common Python security issues | Apache-2.0 | Pinned to 1.9.4 in `scanner-support/requirements.txt` |
 | [ShellCheck](https://github.com/koalaman/shellcheck) | Shell | Syntax, quoting, and scripting mistakes | GPL-3.0 | Debian Bookworm package |
 | [Gitleaks](https://github.com/gitleaks/gitleaks) | Snapshot, across file types subject to detector exclusions | Potential exposed credentials | MIT | 8.30.1 official binary; source image digest pinned |
-| [Trivy](https://github.com/aquasecurity/trivy) | Dockerfile/Kubernetes workflow | Configuration mistakes, not dependency/image vulnerabilities | Apache-2.0 | 0.77.0 official binary; source image digest pinned |
+| [Trivy](https://github.com/aquasecurity/trivy) | Dockerfile/Kubernetes + resolved npm | Configuration mistakes and separately selected dependency assessment | Apache-2.0 | 0.77.0 official binary; source image digest pinned |
+| [Semgrep CE](https://github.com/semgrep/semgrep) | Python web request/accessor model | Two reviewed intrafunction taint rules | LGPL-2.1 | 1.188.0 in a separate pinned virtual environment |
 
 The table identifies upstream tool licenses, not a project license. Debian notices remain under `/usr/share/doc` in the image; Bandit notices/metadata are in its `/opt/bandit` environment. Preserve applicable notices and consult the actual license files when redistributing software/images. No repository license was selected on the owner's behalf.
 
@@ -126,7 +135,9 @@ Default mode selects tools matching the workflow; source review additionally mat
 - One language per scan. Eligible file counts are not measurements of complete scanner coverage. No SLOC count or fabricated progress percentage is reported.
 - Repository-wide workflows do not require a source language. Counts are candidate files, not proof of assessment. Dockerfile names/extensions and YAML with top-level-style `apiVersion`/`kind` markers are configuration candidates; Trivy separately records assessed files. Ordinary YAML is not assumed to be Kubernetes. Unassessed candidates mark coverage incomplete.
 - Gitleaks scans the downloaded snapshot, not Git history. The wrapper uses trusted defaults, ignores repository config/ignore files and inline allow comments, requests full redaction and emits only allowlisted metadata. Values, matched lines, commit messages and unknown fields do not enter persisted observations/captured artifacts. No live verification occurs; findings are unverified.
-- Trivy runs only Dockerfile/Kubernetes checks using embedded release policies with updates/telemetry disabled. No vulnerability DB is used. Repository `trivy.yaml` and ignore files are disabled. Expected embedded-check fallback is recognized; other warning/error diagnostics and unassessed candidates mark incomplete coverage. An empty result is not a clean configuration assessment.
+- The Trivy configuration adapter runs only Dockerfile/Kubernetes checks using embedded release policies with updates/telemetry disabled. No vulnerability DB is used. Repository `trivy.yaml` and ignore files are disabled. Expected embedded-check fallback is recognized; other warning/error diagnostics and unassessed candidates mark incomplete coverage. An empty result is not a clean configuration assessment.
+- Dependency input validation checks exact resolved versions, required dependency edges and root manifest/lock consistency. Unknown supported-looking ecosystem files are explicit gaps, not silent passes. All supported package identities must appear in Trivy's package report; fewer identities mark coverage incomplete. An explicitly empty, consistent npm inventory can be assessed as zero packages.
+- Semgrep uses only the local versioned rule pack; it stages bounded Python files without repository suppression/config files, disables inline nosemgrep suppression, registry configuration, metrics and version-network checks, and records unassessed/syntax-error files. Vulnerable and parameterized/fixed-input cases cover the three modeled accessor styles. Python syntax follows the scanner interpreter; unsupported syntax is incomplete coverage. Semgrep's limit is 2,000 Python files / 32 MiB and 1 GiB memory; other scans retain their 512 MiB limit.
 - Repository `.bandit` / `.shellcheckrc` files are not loaded. ShellCheck inline directives still apply; Bandit `# nosec` suppressions are ignored.
 - Bandit reports JSON with original severity, confidence, rule and CWE where available. [Command reference](https://bandit.readthedocs.io/en/latest/man/bandit.html) · [JSON format](https://bandit.readthedocs.io/en/latest/formatters/json.html).
 - ShellCheck's wrapper scans supported files in batches, preserves SC rule IDs and native severity, and handles exit code 1 as findings. Read/invocation failures are retained as coverage errors. [Command and exit-code reference](https://github.com/koalaman/shellcheck/blob/master/shellcheck.1.md).
@@ -147,6 +158,8 @@ These are the **implemented** single-owner routes. Planned project-scoped routes
 | Method | Route | Behavior |
 | --- | --- | --- |
 | GET | `/api/tools` | Workflows, deferred prerequisites, languages, scanner capabilities and image availability |
+| GET | `/api/advisories` | DB readiness, upstream timestamps, checksum and refresh status |
+| POST | `/api/advisories/refresh` | Authenticated background DB-only update; no analysis-history entry |
 | GET | `/api/revisions?repository=owner/repo` | Default branch and first 100 branches/tags; manual refs accepted |
 | POST | `/api/validate` | Resolve configuration/ref and report image availability |
 | POST | `/api/scans` | Queue scan; requires `Idempotency-Key` header |
@@ -174,7 +187,7 @@ Example submission:
 }
 ```
 
-`analysisTypes` accepts a nonempty list containing `source`, `secrets`, `iac`; order and duplicates are normalized. The list takes precedence over the legacy single `analysisType` field (default `source` for older clients). Saved `analysisType` is the single type or `combined`; a combined request requires the list. Legacy single-check requests remain supported. Source languages are `cpp`, `python`, `shell`; analyses without source checks normalize language to null. Deferred types cannot be queued. Modes are `default`, `custom`; grouping is `file`, `type`. Empty revision uses the default branch. Default mode computes effective tool IDs; custom mode requires a compatible nonempty subset with at least one tool for each selected check. Creation returns 202. Reusing an idempotency key with the same effective configuration returns the existing scan; a different configuration returns conflict.
+`analysisTypes` accepts a nonempty list containing `source`, `secrets`, `iac`, `dependencies`, `semantic`; order and duplicates are normalized. The list takes precedence over the legacy single `analysisType` field (default `source` for older clients). Saved `analysisType` is the single type or `combined`; a combined request requires the list. Legacy single-check requests remain supported. Source languages are `cpp`, `python`, `shell`; `semantic` currently requires Python, and analyses without source/data-flow checks normalize language to null. `inputType` defaults to `repository`; other input types are rejected until their integrations are ready. Deferred types cannot be queued. Modes are `default`, `custom`; grouping is `file`, `type`. Empty revision uses the default branch. Default mode computes effective tool IDs; custom mode requires a compatible nonempty subset with at least one tool for each selected check. Creation returns 202. Reusing an idempotency key with the same effective configuration returns the existing scan; a different configuration returns conflict.
 
 ### Current storage model
 
@@ -198,6 +211,8 @@ Finding queries are paginated with stable ordering. GitHub source links use the 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `FLAME_DATA_DIR` | `.flame` | SQLite/artifact/work directory, relative to launch directory unless absolute |
+| `FLAME_ADVISORY_DIR` | data-directory/advisories | Versioned advisory cache; Compose uses `/advisories` |
+| `FLAME_ADVISORY_VOLUME` | unset / Compose `flame-advisories` | Dedicated advisory volume; only DB data is mounted into maintenance/scanner containers |
 | `FLAME_WORK_VOLUME` | unset | Compose data-volume name; mount only `work/{scanId}/source` into each scanner via Docker Engine 26+ `volume-subpath`; unset keeps the direct-Python bind mount |
 | `FLAME_SCANNER_IMAGE` | `flame-scanners:local` | Scanner image; each run pins its resolved image ID |
 | `FLAME_HOST` | `127.0.0.1` | Listen address |
@@ -218,6 +233,14 @@ The application container needs Docker socket access to launch sibling scanner c
 `FLAME_DATA_VOLUME` optionally changes the Compose volume name; `FLAME_PORT` changes the published loopback port. Existing host `.flame` histories are separate from this volume and are not migrated automatically. Keep `.env` private; it is excluded from Git and the image build context. App/CLI base image digests are pinned and should be tested when updated.
 
 The Compose acceptance check submits one real three-check analysis against public fixtures, verifies findings/CSV, and can verify persisted results with `--existing` after restarting the app. CI builds both images and uses `tests/compose.ci.yaml` with an isolated fixture-backed worker entrypoint to avoid GitHub's shared-runner API limits. The API, queue, Docker socket, volume-subpath mounts, scanners and restart persistence remain real. That test entrypoint is never included in the production image or normal launcher; actual GitHub downloads were also verified on Windows Docker Desktop. CI removes its service containers after testing. Do not remove a user's data volume when stopping the service.
+
+### Advisory freshness and maintenance
+
+Dependency scans never download data. A separate authenticated refresh starts a trusted, restricted maintenance container with network access and only the advisory volume (no source checkout or Docker socket). It downloads schema-2 data from `ghcr.io/aquasecurity/trivy-db:2`, validates metadata, hashes the DB and atomically publishes an immutable version. The maintenance container uses UID 0 to manage that dedicated cache; untrusted-code scanners remain UID 65534 with no network, read-only mounts and dropped capabilities.
+
+A scan pins one version and verifies its SHA-256 before execution. It rejects missing/invalid schemas, future timestamps, data older than 48 hours, or more than 24 hours past upstream NextUpdate. The read-only DB mount, offline flags and in-memory Trivy cache prevent updates during a scan. Reports retain DB checksum, source, upstream/download timestamps and scanner-image identity. Failed updates preserve the previous published version; stale data cannot produce a clean result. Retention keeps two versions plus active pins. Run one app instance per advisory volume. CLI workers can use `FLAME_ADVISORY_DIR` to read a prepared cache outside their temporary job store; PR defaults remain the three basic checks until an updated trusted engine and fresh cache are explicitly configured.
+
+The inventory is static file/import inspection only. It neither imports repository modules nor executes package-manager/install/build scripts. Framework hints and unsupported dependency inputs are saved with final results and exports; they are not complete security coverage claims.
 
 ### Persistence and recovery
 
@@ -244,7 +267,7 @@ python -m unittest discover -s tests -v
 node --check static/app.js
 ```
 
-Node.js is only needed for the syntax check. The regular suite runs 43 unit/API tests and skips eight optional real-container tests. After building the scanner image:
+Node.js is only needed for the syntax check. The regular suite runs 55 unit/API tests and skips ten optional real-container tests. After building the scanner image:
 
 ```bash
 FLAME_RUN_DOCKER_TESTS=1 python -m unittest discover -s tests -p test_containers.py -v
@@ -262,17 +285,18 @@ python tests/browser_languages.py
 python tests/browser_workflows.py
 python tests/browser_multiple.py
 python tests/browser_history.py
+python tests/browser_capabilities.py
 ```
 
 The history browser check uses an isolated temporary database with no scanner execution or new live workspace records/screenshots.
 
 Set `CHROMIUM_PATH` for an existing browser executable, `FLAME_TEST_URL` for another server address, and `FLAME_ACCESS_TOKEN` for a protected test target. Screenshots/reports are written to `.flame/acceptance` by default (`FLAME_TEST_OUTPUT` overrides it). Tests create real scans/reviews and require network/Docker. The C/C++ test uses `david-a-wheeler/flawfinder`; the language and workflow tests use public repository fixtures. The deployment Dockerfile fixture is deliberately unsafe and must not be built/deployed.
 
-Verified implementation: 51 unit/API and real-container tests passed. Source browser flows pass for C/C++, Python and shell, including exact source links, reviews, CSV exports and repeat configuration; C/C++ also covers reload persistence, filtering and mobile layout. Credential/deployment browser flows also pass: exclusive tool selection, hidden source-language controls, scope/follow-up on reload and CSV export, repeated workflow settings, exact deployment source links and review, and explicit failure when deployment inputs are absent. Combined-check browser acceptance verifies independent queued analyses, all three checks against one revision, per-check outcomes, preserved source findings when deployment inputs are missing, CSV/reload/repeat settings and mobile layout. Unit tests also preserve retries from clients predating multi-check requests. Real-container tests include risky Kubernetes settings as well as Dockerfiles. The image reports Cppcheck 2.10, Flawfinder 2.0.19, Bandit 1.9.4, ShellCheck 0.9.0, Gitleaks 8.30.1 and Trivy 0.77.0. Findings vary with revisions and tool versions.
+Verified implementation: 65 unit/API and real-container tests passed. Source browser flows pass for C/C++, Python and shell, including exact source links, reviews, CSV exports and repeat configuration; C/C++ also covers reload persistence, filtering and mobile layout. Credential/deployment browser flows also pass: exclusive tool selection, hidden source-language controls, scope/follow-up on reload and CSV export, repeated workflow settings, exact deployment source links and review, and explicit failure when deployment inputs are absent. Combined-check browser acceptance verifies independent queued analyses, all three checks against one revision, per-check outcomes, preserved source findings when deployment inputs are missing, CSV/reload/repeat settings and mobile layout. Unit tests also preserve retries from clients predating multi-check requests. Real-container tests include risky Kubernetes settings as well as Dockerfiles. The image reports Cppcheck 2.10, Flawfinder 2.0.19, Bandit 1.9.4, ShellCheck 0.9.0, Gitleaks 8.30.1 Trivy 0.77.0 and Semgrep CE 1.188.0. Findings vary with revisions and tool versions.
 
 ## Roadmap
 
-Implemented: public GitHub snapshots, six local scanner adapters across three bounded workflows, compatible language/tool selection, explicit scope/limitations/follow-up, persistent queue/history, cancellation/restart recovery, evidence-preserving consolidation, manual review, text/CSV exports, and user documentation.
+Implemented: public GitHub snapshots, eight local scanner adapters across five bounded repository workflows, compatible language/tool selection, explicit scope/limitations/follow-up, persistent queue/history, cancellation/restart recovery, evidence-preserving consolidation, manual review, text/CSV exports, and user documentation.
 
 Future work, not current capabilities:
 
@@ -285,6 +309,8 @@ Future work, not current capabilities:
 
 A future project API can use `/projects/{projectId}/analysis/...` routes with project-scoped scan keys and access checks. Separate relational entities for targets, tool runs, observations, findings, review history, and artifacts should accompany that migration. The current `/api/...` contract remains authoritative until such a migration is implemented.
 
-Further scanner integrations follow the readiness gates in [Use cases and integration decisions](#use-cases-and-integration-decisions), rather than adding executables without the inputs needed to complete a user workflow.
+Runtime, release and fuzzing remain gated because their required user inputs are unavailable. Further scanner integrations follow the readiness gates in [Use cases and integration decisions](#use-cases-and-integration-decisions), rather than adding executables without the inputs needed to complete a user workflow.
 
 FLAME's core workflow is based on [US10762211B2, Source code diagnostic instrument](https://patents.google.com/patent/US10762211B2/en). GitHub snapshots, saved review history, progress replay, and restricted workers are project extensions beyond the patent's described GUI workflow. Earlier detailed design proposals remain available in Git history.
+
+Additional upstream references: [Trivy language-package behavior](https://trivy.dev/docs/latest/scanner/vulnerability/), [Semgrep taint model](https://docs.semgrep.dev/writing-rules/data-flow/taint-mode/overview). Native Docker Desktop acceptance also exercises real advisory updates, known vulnerable/clean lockfiles, all five checks and DB provenance via `tests/repository_checks_acceptance.py`; it is opt-in because it needs registry/GitHub access.
