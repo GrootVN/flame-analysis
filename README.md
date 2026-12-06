@@ -1,6 +1,6 @@
 # FLAME repository analysis
 
-Check a public GitHub repository for possible code problems, exposed credentials, or deployment-file mistakes. Review the findings in your browser and download a report. Source checks support **C/C++, Python, and shell scripts**; credential and deployment checks can run alongside source checks.
+Check a public GitHub repository for possible code problems, exposed credentials, or deployment-file mistakes. Review the findings in your browser and download a report. Source checks support **C/C++, Python, and shell scripts**; credential, deployment, dependency and Python web data-flow checks can run alongside source checks.
 
 [Run with Docker](#run-locally-with-docker-recommended) · [Run your first scan](#run-your-first-scan) · [Troubleshooting](#troubleshooting) · [Technical reference](docs/technical-reference.md)
 
@@ -36,7 +36,7 @@ docker compose stop flame
 docker compose up -d --wait flame
 ```
 
-You can close PowerShell after starting. Keep Docker Desktop running; closing it or shutting down your PC takes the site offline. `restart: unless-stopped` lets the service return when Docker starts, unless you explicitly stopped it. Your data lives in the **`flame-analysis-data` Docker volume**. `docker compose down` keeps it; avoid `down -v` or deleting the volume if you want to keep results. Earlier Python runs in the host `.flame` folder are separate and are not automatically migrated.
+You can close PowerShell after starting. Keep Docker Desktop running; closing it or shutting down your PC takes the site offline. `restart: unless-stopped` lets the service return when Docker starts, unless you explicitly stopped it. Your results live in the **`flame-analysis-data` Docker volume**; advisory snapshots use **`flame-advisories`**. `docker compose down` keeps it; avoid `down -v` or deleting the volume if you want to keep results. Earlier Python runs in the host `.flame` folder are separate and are not automatically migrated.
 
 **Update:** run `git pull --ff-only`, then run `Start-Flame.ps1` again. View service errors with `docker compose logs --tail 100 flame`. To use another local port, add `FLAME_PORT=3001` to `.env` before starting; open the URL printed by the launcher.
 
@@ -115,7 +115,9 @@ Already cloned the repository? Run `git fetch origin`, `git switch feat/reposito
 4. Click a finding to read its evidence and open the exact source revision on GitHub.
 5. Save a review decision, or use **Export text / Export CSV** to download the results.
 
-For your own repository, tick **one or more** boxes under **What do you want to check?** You can combine source, credential and deployment checks in one analysis. Default mode selects compatible tools for every checked category; Advanced Options lets you choose a subset, with at least one scanner per selected check. Source checks also require a matching language. Scan mixed-language repositories once per language.
+Start by choosing **Repository**, **Running application**, or **Built artifact**. Repository analysis is available now; the other input groups explain their missing prerequisites and cannot be started yet. This keeps unrelated configuration out of the repository form.
+
+For your own repository, tick **one or more** boxes under **What do you want to check?** You can combine the three basic checks with optional checks under **Additional repository checks**. Default mode selects compatible tools for every checked category; Advanced Options lets you choose a subset, with at least one scanner per selected check. Source checks also require a matching language. Scan mixed-language repositories once per language.
 
 | Your question | Workflow and tool | Important limit |
 | --- | --- | --- |
@@ -124,6 +126,15 @@ For your own repository, tick **one or more** boxes under **What do you want to 
 | Do deployment files contain risky settings? | Review deployment files; Trivy | Dockerfiles and Kubernetes manifests only; no dependency, built-image or live-environment assessment |
 
 All selected checks share one downloaded revision. Results show each check’s candidate-file count and outcome. If one check has no supported inputs or fails, other checks continue and the overall result is **partial** when usable results exist.
+
+Under **Additional repository checks**:
+
+- **Dependency vulnerabilities:** resolved npm `package-lock.json` v2/v3 plus its matching `package.json`. Other ecosystems, missing versions and inconsistent locks are reported as incomplete. This checks the lockfile inventory, not an installed application or built image.
+- **Python web data flow:** a reviewed Semgrep rule pack for Flask/FastAPI/Django-style request accessors reaching SQL statements or file paths. It selects Python and checks flows within functions; it does not promise complete framework or cross-file coverage.
+
+Before the first dependency scan, open **Advanced options → Dependency database → Update advisory database**. This downloads public advisory data separately. Scans then stay offline, pin an immutable database version and record its timestamp/checksum. Missing, stale or invalid data blocks a clean dependency assessment. Refresh when prompted; normal source/credential/configuration checks do not require this download.
+
+Results include a collapsed **Repository inventory** showing detected languages, framework hints and dependency gaps. Basic setup remains focused on three checks; scanner choices and database maintenance stay in Advanced options.
 
 Every saved result and exported report includes **scope limits and follow-up steps**. Check these before interpreting a result. Confirmed exposed credentials need provider-side revocation/rotation; deleting the source line alone does not resolve exposure.
 
@@ -135,7 +146,7 @@ Every saved result and exported report includes **scope limits and follow-up ste
 
 These tools run locally with **no scanner subscription or API key**. They use your computer's resources. A finding is a warning to investigate, not proof of a vulnerability. A completed scan does not prove the code is problem-free. **Partial** means coverage is incomplete; inspect the execution messages and raw output.
 
-Deeper source analysis, dependency scanning, runtime/API testing, fuzzing and release-integrity checks appear under **Checks that need future integration**. They cannot be started until their required inputs and integrations exist. The [use-case decisions and backlog](docs/technical-reference.md#use-cases-and-integration-decisions) explain those gaps.
+Broader data-flow/dependency coverage remains staged. Runtime/API testing is grouped under **Running application**; release verification and native fuzzing are grouped under **Built artifact**. These stages remain unavailable until staging targets, artifacts, trusted policies or harnesses exist and are validated. The [use-case decisions and backlog](docs/technical-reference.md#use-cases-and-integration-decisions) explain those gaps.
 
 To submit more work, click **New analysis** while a scan runs. Queued and running jobs appear under **In progress**. **Final results** shows one latest finished result per repository, replacing repeated sidebar entries as new runs finish. Each run still has its own settings, results and cancellation control; existing saved reports remain accessible by their links. Analyses and their scanners run **one at a time** to stay within the local resource budget.
 
