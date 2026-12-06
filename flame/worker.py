@@ -1,6 +1,7 @@
 import fcntl
 import re
 import shutil
+import os
 import threading
 import time
 from contextlib import nullcontext
@@ -20,7 +21,7 @@ class Worker:
         self.worker_lock = None
         self.store = store
         self.github_factory = github_factory
-        self.advisories=advisories or AdvisoryCatalog(store.directory/'advisories')
+        self.advisories=advisories or AdvisoryCatalog(os.getenv('FLAME_ADVISORY_DIR') or store.directory/'advisories')
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self.loop, daemon=True)
 

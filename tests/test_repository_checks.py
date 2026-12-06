@@ -109,6 +109,20 @@ class AdvisoryTests(unittest.TestCase):
 
 
 class RepositoryCheckApiTests(unittest.TestCase):
+    def test_worker_can_pin_a_configured_cache_outside_its_temporary_job_store(self):
+        with tempfile.TemporaryDirectory() as d,tempfile.TemporaryDirectory() as cache:
+            record=database(cache);store=Store(d)
+            store.create({'repository':'owner/repo','revision':'main','subdirectory':'','language':None,'analysisTypes':['dependencies'],'toolIds':['trivy-vuln']},'dependency')
+            scan=store.claim()
+            with patch.dict('os.environ',{'FLAME_ADVISORY_DIR':cache}),patch('flame.worker.GitHub') as github,patch('flame.runner.image_id',return_value='image'),patch('flame.runner.versions',return_value='versions'),patch('flame.runner.available_tools',return_value={'trivy-vuln'}),patch('flame.runner.cleanup'),patch('flame.runner.execute',return_value=json.dumps({'results':[],'errors':[],'assessedFiles':1,'packages':1})) as execute:
+                github.return_value.resolve.return_value={'repository':'owner/repo','commit':'a'*40}
+                github.return_value.snapshot.side_effect=lambda repo,sha,destination,cancelled:shutil.copytree(FIXTURES/'dependencies'/'clean',destination)
+                Worker(store).run(scan)
+            doc=store.get(scan['id'])
+            self.assertEqual(doc['state'],'completed')
+            self.assertEqual(doc['toolRuns'][0]['advisory']['sha256'],record['sha256'])
+            self.assertEqual(execute.call_args.kwargs['advisory']['path'],str(Path(cache)/'versions'/record['id']))
+
     def test_new_checks_and_input_groups_are_explicit_and_legacy_requests_still_work(self):
         with tempfile.TemporaryDirectory() as d,TestClient(create_app(d,start_worker=False,access_token='')) as client:
             def create(key,**kwargs):return client.post('/api/scans',headers={'Idempotency-Key':key},json={'repository':'owner/repo',**kwargs})
