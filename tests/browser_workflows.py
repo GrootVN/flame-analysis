@@ -20,7 +20,7 @@ with sync_playwright() as p:
         page.locator('#access-token').fill(os.environ['FLAME_ACCESS_TOKEN'])
         page.get_by_role('button', name='Unlock workspace').click()
     expect(page.locator('#run')).to_be_enabled(timeout=30000)
-    expect(page.locator('[name=check]')).to_have_count(3)
+    expect(page.locator('[name=check]')).to_have_count(5)
     for kind, tool, limitation in [('iac','trivy','built-image'), ('secrets','gitleaks','no Git history')]:
         page.get_by_role('button', name='New analysis').click()
         page.locator('#repository').fill('GrootVN/flame-analysis')

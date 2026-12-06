@@ -59,10 +59,11 @@ def parse_flawfinder(output):
 
 class ParsedOutput:
     """A scanner may produce usable findings and explicitly report coverage errors."""
-    def __init__(self, observations, errors=(), assessed_files=None):
+    def __init__(self, observations, errors=(), assessed_files=None, details=None):
         self.observations = observations
         self.errors = errors
         self.assessed_files = assessed_files
+        self.details = details or {}
 
 
 def parse_bandit(output):
@@ -149,9 +150,40 @@ def parse_trivy(output):
     return ParsedOutput(observations, errors, assessed_files=assessed)
 
 
+def parse_dependencies(output):
+    data=json.loads(output)
+    if not isinstance(data,dict) or not isinstance(data.get('results'),list) or not isinstance(data.get('errors'),list) or not isinstance(data.get('assessedFiles'),int):
+        raise ValueError('Unsupported dependency assessment output')
+    observations=[]
+    for result in data['results']:
+        for row in result.get('Vulnerabilities') or []:
+            observations.append({'tool':'trivy-vuln','rule':row['VulnerabilityID'],'path':source_path(result['Target']),
+                'line':None,'severity':row.get('Severity','UNKNOWN'),'category':'dependency-vulnerability',
+                'message':f"{row['PkgName']} {row['InstalledVersion']}: {row.get('Title') or row['VulnerabilityID']}. Fixed versions: {row.get('FixedVersion') or 'not supplied'}.",
+                'original':row})
+    errors=list(data['errors'])
+    if not data['assessedFiles']: errors.append({'reason':'No supported resolved dependency inventory was assessed'})
+    return ParsedOutput(observations,errors,data['assessedFiles'],{'packages':data.get('packages',0),'database':data.get('database',{})})
+
+
+def parse_semgrep(output):
+    data=json.loads(output)
+    if not isinstance(data,dict) or data.get('rulePack')!='flame-python-web-v1' or not isinstance(data.get('results'),list) or not isinstance(data.get('errors'),list) or not isinstance(data.get('assessedFiles'),int):
+        raise ValueError('Unsupported reviewed data-flow output')
+    observations=[]
+    for row in data['results']:
+        observations.append({'tool':'semgrep','rule':row['check_id'],'path':source_path(row['path']),
+            'line':row['start']['line'],'severity':row['extra']['severity'],'message':row['extra']['message'],
+            'category':row['extra'].get('metadata',{}).get('cwe','data-flow'),'original':row})
+    errors=list(data['errors'])
+    if not data['assessedFiles']: errors.append({'reason':'No Python files were assessed by the reviewed rule pack'})
+    return ParsedOutput(observations,errors,data['assessedFiles'],{'rulePack':data['rulePack']})
+
+
 def parse_output(tool, output):
     parsers = {"cppcheck": parse_cppcheck, "flawfinder": parse_flawfinder, "bandit": parse_bandit,
-               "shellcheck": parse_shellcheck, "gitleaks": parse_gitleaks, "trivy": parse_trivy}
+               "shellcheck": parse_shellcheck, "gitleaks": parse_gitleaks, "trivy": parse_trivy,
+               "trivy-vuln":parse_dependencies,"semgrep":parse_semgrep}
     parsed = parsers[tool](output)
     return parsed if isinstance(parsed, ParsedOutput) else ParsedOutput(parsed)
 
@@ -199,6 +231,7 @@ def export_report(scan, format):
     metadata.update(analysisType=",".join(types), scope=coverage["scope"],
                     limitations=" | ".join(coverage["limitations"]), nextSteps=" | ".join(coverage["nextSteps"]))
     metadata["checks"] = json.dumps(scan.get("checkRuns", []))
+    metadata['inventory'] = json.dumps(scan.get('inventory',{}))
     if format == "text":
         lines = ["FLAME ANALYSIS REPORT", *(f"{k}: {v}" for k, v in metadata.items()), ""]
         for finding in findings:
@@ -207,8 +240,9 @@ def export_report(scan, format):
         return "\n".join(lines)
     stream = io.StringIO(newline="")
     writer = csv.writer(stream)
-    context = [metadata[key] for key in ("analysisType", "scope", "limitations", "nextSteps", "checks", "scanId", "evidenceId", "scannerImage", "scannerVersions", "applicationProvenance", "configuration", "groupingVersions")]
-    writer.writerow(["record", "repository", "commit", "outcome", "path", "line", "rule", "severity", "message", "tools", "review", "note", "analysis_type", "scope", "limitations", "next_steps", "check_outcomes", "scan_id", "evidence_id", "scanner_image", "scanner_versions", "application_provenance", "configuration", "grouping_versions"])
+    context = [metadata[key] for key in ("analysisType", "scope", "limitations", "nextSteps", "checks", "scanId", "evidenceId", "scannerImage", "scannerVersions", "applicationProvenance", "configuration", "groupingVersions", "inventory")]
+    writer.writerow(["record", "repository", "commit", "outcome", "path", "line", "rule", "severity", "message", "tools", "review", "note", "analysis_type", "scope", "limitations", "next_steps", "check_outcomes", "scan_id", "evidence_id", "scanner_image", "scanner_versions", "application_provenance", "configuration", "grouping_versions", "repository_inventory"])
+
     writer.writerow([spreadsheet_cell(v) for v in ["summary", metadata["repository"], metadata["commit"], metadata["outcome"], "", "", "", "", metadata["warnings"], metadata["tools"], "", metadata["generatedFromUpdatedAt"], *context]])
     for f in findings:
         writer.writerow([spreadsheet_cell(v) for v in ["finding", metadata["repository"], metadata["commit"], metadata["outcome"], f["path"], f["line"], f["rule"], f["severity"], f["message"], ",".join(sorted({o["tool"] for o in f["observations"]})), f["review"]["status"], f["review"]["note"], *context]])

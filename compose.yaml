@@ -18,9 +18,12 @@ services:
       FLAME_DATA_DIR: /flame-data
       FLAME_SCANNER_IMAGE: flame-scanners:local
       FLAME_WORK_VOLUME: ${FLAME_DATA_VOLUME:-flame-analysis-data}
+      FLAME_ADVISORY_DIR: /advisories
+      FLAME_ADVISORY_VOLUME: ${FLAME_ADVISORY_VOLUME:-flame-advisories}
       FLAME_ACCESS_TOKEN: ${FLAME_ACCESS_TOKEN:?Run Start-Flame.ps1 or set FLAME_ACCESS_TOKEN in .env}
     volumes:
       - flame-data:/flame-data
+      - advisories:/advisories
       - /var/run/docker.sock:/var/run/docker.sock
     restart: unless-stopped
     cap_drop: [ALL]
@@ -36,3 +39,5 @@ services:
 volumes:
   flame-data:
     name: ${FLAME_DATA_VOLUME:-flame-analysis-data}
+  advisories:
+    name: ${FLAME_ADVISORY_VOLUME:-flame-advisories}

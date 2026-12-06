@@ -1,6 +1,7 @@
 import shutil
 import threading
 import time
+from contextlib import nullcontext
 
 from . import runner
 from .evidence import application_provenance
@@ -8,11 +9,14 @@ from .findings import consolidate, parse_output
 from .github import GitHub
 from .store import TERMINAL
 from .workflows import WORKFLOWS, coverage_for, eligible_files, selected_checks
+from .inventory import inventory
+from .advisories import AdvisoryCatalog
 
 class Worker:
-    def __init__(self, store, github_factory=None):
+    def __init__(self, store, github_factory=None, advisories=None):
         self.store = store
         self.github_factory = github_factory
+        self.advisories=advisories or AdvisoryCatalog(store.directory/'advisories')
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self.loop, daemon=True)
 
@@ -90,6 +94,8 @@ class Worker:
             if not selected.is_dir():
                 raise ValueError("Selected directory does not exist in this revision")
             language = scan.get("language", "cpp")
+            project_inventory=inventory(selected,source)
+            self.store.update(scan_id,lambda doc:doc.update(inventory=project_inventory))
             files_by_check = {kind: eligible_files(selected, kind, language, runner.LANGUAGES) for kind in types}
             files = set().union(*(set(paths) for paths in files_by_check.values()))
             if not files:
@@ -125,18 +131,26 @@ class Worker:
                         raise ValueError(f'No supported input files found for {WORKFLOWS[kind]["name"]} in the selected directory')
                     if tool not in installed:
                         raise ValueError("Scanner missing from the image. Rebuild scanners.Dockerfile.")
-                    raw = runner.execute(scan_id, tool, source, scan["subdirectory"], artifacts,
-                                         lambda: self.cancelled(scan_id), resolved_image=resolved_image)
+                    if kind=='semantic' and not {'FastAPI','Flask','Django'}.intersection(project_inventory['frameworks']):
+                        raise ValueError('No supported Python web framework detected in this scope; a source model must be validated before tracing it')
+                    with self.advisories.pin() if tool=='trivy-vuln' else nullcontext(None) as advisory:
+                        if advisory:
+                            run['advisory']={key:value for key,value in advisory.items() if key!='path'}
+                            raw=runner.execute(scan_id,tool,source,scan['subdirectory'],artifacts,lambda:self.cancelled(scan_id),resolved_image=resolved_image,advisory=advisory)
+                        else:
+                            raw = runner.execute(scan_id, tool, source, scan["subdirectory"], artifacts,
+                                                 lambda: self.cancelled(scan_id), resolved_image=resolved_image)
                     parsed = parse_output(tool, raw)
                     observations.extend(parsed.observations)
                     run.update(state="partial" if parsed.errors else "completed", observations=len(parsed.observations))
+                    run.update(parsed.details)
                     if parsed.assessed_files is not None:
                         run["assessedFiles"] = parsed.assessed_files
                         if parsed.assessed_files == 0:
                             run["state"] = "failed"
                     if parsed.errors:
                         run["coverageErrors"] = parsed.errors
-                        run["error"] = "No supported configuration inputs were assessed." if parsed.assessed_files == 0 else "Some files could not be processed. Inspect captured output for details."
+                        run["error"] = "No supported inputs were assessed." if parsed.assessed_files == 0 else "Some files could not be processed. Inspect captured output for details."
                 except InterruptedError:
                     run.update(state="cancelled")
                     raise
