@@ -18,6 +18,11 @@ class FixtureGitHub:
     def snapshot(self, repository, commit, destination, cancelled):
         if cancelled(): raise InterruptedError('Scan cancelled')
         shutil.copytree(Path(__file__).parent/'fixtures'/'scanners', destination/'tests'/'fixtures'/'scanners')
+        # Match the real bounded archive extractor's scanner-readable permissions,
+        # independent of the worker's restrictive shared-data umask.
+        destination.chmod(0o755)
+        for path in destination.rglob('*'):
+            path.chmod(0o755 if path.is_dir() else 0o644)
 
     def close(self):
         pass

@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 import threading
 import uuid
+from .data_layout import database_path
 from .workflows import selected_checks
 from .evidence import canonical, digest, artifact_manifest
 
@@ -33,13 +34,14 @@ class Store:
     def __init__(self, directory):
         self.directory = Path(directory).resolve()
         self.directory.mkdir(parents=True, exist_ok=True)
-        self.path = self.directory / "flame.sqlite"
+        self.path = database_path(self.directory)
         self.lock = threading.RLock()
         with self.transaction() as db:
             db.executescript('''
                 CREATE TABLE IF NOT EXISTS scans(id TEXT PRIMARY KEY, state TEXT, key TEXT UNIQUE, payload TEXT, document TEXT);
                 CREATE TABLE IF NOT EXISTS events(sequence INTEGER PRIMARY KEY AUTOINCREMENT, scan_id TEXT, type TEXT, created_at TEXT, message TEXT);
                 CREATE INDEX IF NOT EXISTS events_scan ON events(scan_id, sequence);
+                CREATE TABLE IF NOT EXISTS control_requests(name TEXT PRIMARY KEY, requested_at TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending');
                 CREATE TABLE IF NOT EXISTS review_history(sequence INTEGER PRIMARY KEY AUTOINCREMENT,
                     scan_id TEXT NOT NULL, finding_id TEXT NOT NULL, record TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS reviews_finding ON review_history(scan_id, finding_id, sequence);
@@ -55,10 +57,14 @@ class Store:
                 CREATE TRIGGER IF NOT EXISTS report_no_delete BEFORE DELETE ON reports
                     BEGIN SELECT RAISE(ABORT, 'Reports are immutable'); END;
             ''')
+            if 'state' not in {r[1] for r in db.execute('PRAGMA table_info(control_requests)')}:
+                db.execute("ALTER TABLE control_requests ADD COLUMN state TEXT NOT NULL DEFAULT 'pending'")
 
     @contextmanager
     def transaction(self):
         with self.lock:
+            if self.path.is_symlink() or self.path.parent.is_symlink():
+                raise ValueError('Database paths cannot be symbolic links')
             db = sqlite3.connect(self.path)
             db.row_factory = sqlite3.Row
             try:
@@ -151,6 +157,14 @@ class Store:
             if not row:
                 return None
             doc = json.loads(row["document"])
+            # Row identity is authoritative even if a compromised producer altered JSON.
+            if doc.get('id') != row['id']:
+                doc['id'] = row['id']
+                doc['state'] = 'failed'
+                doc['warnings'] = ['Persisted job identity is invalid']
+                db.execute("UPDATE scans SET state='failed',document=? WHERE id=?",(json.dumps(doc),row['id']))
+                self._event(db,row['id'],'state','failed invalid job identity')
+                return None
             doc.update(state="preparing", updatedAt=now())
             db.execute("UPDATE scans SET state='preparing',document=? WHERE id=?", (json.dumps(doc), row["id"]))
             self._event(db, row["id"], "state", "preparing")
@@ -237,3 +251,29 @@ class Store:
         with self.transaction() as db:
             return [dict(r) for r in db.execute('SELECT id,created_at FROM reports WHERE scan_id=? ORDER BY rowid DESC LIMIT ? OFFSET ?',
                                                (scan_id, limit, offset))]
+
+
+    def request_control(self, name):
+        if name!='advisories_refresh': raise ValueError('Unsupported worker operation')
+        with self.transaction() as db:
+            db.execute("INSERT OR IGNORE INTO control_requests(name,requested_at,state) VALUES(?,?,'pending')",(name,now()))
+            self._event(db,'worker-control','control',name+' requested by shared workspace')
+
+    def control_pending(self, name):
+        with self.transaction() as db:
+            return db.execute('SELECT 1 FROM control_requests WHERE name=?',(name,)).fetchone() is not None
+
+    def take_control(self, name):
+        if name!='advisories_refresh': raise ValueError('Unsupported worker operation')
+        with self.transaction() as db:
+            return bool(db.execute("UPDATE control_requests SET state='running' WHERE name=? AND state='pending'",(name,)).rowcount)
+
+
+    def finish_control(self, name):
+        if name!='advisories_refresh': raise ValueError('Unsupported worker operation')
+        with self.transaction() as db:
+            db.execute("DELETE FROM control_requests WHERE name=? AND state='running'",(name,))
+
+    def recover_control(self):
+        with self.transaction() as db:
+            db.execute("UPDATE control_requests SET state='pending' WHERE state='running'")

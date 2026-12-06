@@ -27,12 +27,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Start-Flame.ps1
 
 The launcher builds the app and scanners, starts FLAME in the background, and opens your browser. First-time downloads may take several minutes. Open **http://localhost:3000** in Edge. If prompted, use the `FLAME_ACCESS_TOKEN` value from the locally generated **`.env`** file; keep that file private. The PowerShell execution-policy option applies only to this launcher process.
 
-FLAME listens only on your computer's loopback interface. Docker runs Python and the web server inside the app container. Its shared data volume persists across restarts; each scanner receives only its own read-only checkout subdirectory. The app controls Docker through its socket, so run this trusted management service locally. Scanners receive no Docker socket and have no network access.
+FLAME listens only on your computer's loopback interface. Docker runs Python and the web server inside the app container. Its shared data volume persists across restarts; each scanner receives only its own read-only checkout subdirectory. The non-root web app has no Docker socket. A separate non-root worker controls Docker and receives no web access token; scanner containers receive neither the socket nor network access. The worker remains a trusted Docker-administrator component.
 
 **Stop / start again** (from the project folder):
 
 ```powershell
-docker compose stop flame
+docker compose stop flame worker
 docker compose up -d --wait flame
 ```
 
@@ -204,3 +204,12 @@ Public PRs can run the [pinned-engine scanning workflow](docs/technical-referenc
 Exports now preserve immutable evidence snapshots with scanner/image/application provenance. Open **Saved reports** for prior snapshots or **Review history** inside a finding for recorded decisions. All current reviewers still share the workspace identity.
 
 The [validation command](docs/technical-reference.md#deduplication-and-false-positive-validation) tests safe deduplication and evaluates independently labeled corpora. The <2% false-positive target has not yet been established by an empirical study.
+
+
+## Security hardening and upgrades
+
+The launcher now stops the API/worker before the one-time data migration, then restarts both. Existing SQLite history, reviews and reports move atomically from `flame.sqlite` into `database/flame.sqlite` inside the same data directory/volume. Docker initialization saves a migration backup and refuses links or active service locks. Keep the entire volume; do not use `down -v` during an upgrade.
+
+The API runs as UID 10001 with a read-only root filesystem and no Docker socket. The worker runs as UID 10002 and owns scanner workspaces/raw evidence; the API can read those records but cannot modify their files. SQLite alone is in a group-writable database directory. A short-lived root initializer migrates ownership without Docker access. The PowerShell launcher discovers and saves the actual Docker socket group automatically. For direct Compose use on native Linux, set `FLAME_DOCKER_GID` to the daemon socket group; Docker Desktop normally uses 0.
+
+The image supplies an API healthcheck; the worker has its own heartbeat healthcheck. XML scan reports reject DTDs, entities and external references. These changes do not add multi-tenant authorization or prove the <2% false-positive target.

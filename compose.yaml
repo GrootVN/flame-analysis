@@ -8,32 +8,82 @@ services:
     network_mode: none
     command: ["true"]
 
-  flame:
+  data-init:
     image: flame-analysis:local
-    build: .
-    ports:
-      - "127.0.0.1:${FLAME_PORT:-3000}:3000"
+    user: "0:0"
+    command: [python, -m, flame.initialize_data]
     environment:
-      FLAME_HOST: 0.0.0.0
+      FLAME_DATA_DIR: /flame-data
+      FLAME_ADVISORY_DIR: /advisories
+    volumes:
+      - flame-data:/flame-data
+      - advisories:/advisories
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: [no-new-privileges:true]
+    restart: "no"
+
+  worker:
+    image: flame-analysis:local
+    user: "10002:10001"
+    group_add:
+      - "${FLAME_DOCKER_GID:-0}"
+    command: [python, -m, flame.worker_service]
+    environment:
       FLAME_DATA_DIR: /flame-data
       FLAME_SCANNER_IMAGE: flame-scanners:local
       FLAME_WORK_VOLUME: ${FLAME_DATA_VOLUME:-flame-analysis-data}
       FLAME_ADVISORY_DIR: /advisories
       FLAME_ADVISORY_VOLUME: ${FLAME_ADVISORY_VOLUME:-flame-advisories}
-      FLAME_ACCESS_TOKEN: ${FLAME_ACCESS_TOKEN:?Run Start-Flame.ps1 or set FLAME_ACCESS_TOKEN in .env}
     volumes:
       - flame-data:/flame-data
       - advisories:/advisories
       - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      data-init:
+        condition: service_completed_successfully
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     healthcheck:
-      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/', timeout=5).close()"]
-      interval: 15s
+      test: [CMD, python, -m, flame.healthcheck, worker]
+      interval: 5s
       timeout: 6s
       start_period: 20s
       retries: 3
+    stop_grace_period: 45s
+
+  flame:
+    image: flame-analysis:local
+    build: .
+    user: "10001:10001"
+    ports:
+      - "127.0.0.1:${FLAME_PORT:-3000}:3000"
+    environment:
+      FLAME_HOST: 0.0.0.0
+      FLAME_RUN_WORKER: "0"
+      FLAME_ADVISORY_DIR: /advisories
+      FLAME_DATA_DIR: /flame-data
+      FLAME_ACCESS_TOKEN: ${FLAME_ACCESS_TOKEN:?Run Start-Flame.ps1 or set FLAME_ACCESS_TOKEN in .env}
+    volumes:
+      - flame-data:/flame-data
+      - advisories:/advisories:ro
+    depends_on:
+      data-init:
+        condition: service_completed_successfully
+      worker:
+        condition: service_healthy
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
     stop_grace_period: 45s
 
 volumes:

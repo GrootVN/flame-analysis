@@ -49,6 +49,15 @@ def advisory_mount(root, readonly=True):
     return mounted+(',readonly' if readonly else '')
 
 
+def advisory_stage_mount(root, ident):
+    if not re.fullmatch(r'[0-9a-f]{32}',ident): raise ValueError('Invalid advisory stage')
+    volume=os.getenv('FLAME_ADVISORY_VOLUME','')
+    if volume:
+        if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]+',volume): raise ValueError('Invalid advisory volume name')
+        return f'type=volume,src={volume},dst=/advisories,volume-subpath=versions/{ident}'
+    return f'type=bind,src={Path(root)/"versions"/ident},dst=/advisories'
+
+
 def docker(*args, **kwargs):
     return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=15, **kwargs)
 
@@ -116,7 +125,9 @@ def execute(scan_id, tool, source, scope, artifact_directory, cancelled, timeout
     common.append(resolved_image or IMAGE)
     start = time.monotonic()
     try:
-        with output.open("wb") as stdout, errors.open("wb") as stderr:
+        # The API may read scanner evidence but cannot modify worker-owned bytes.
+        flags=os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW
+        with os.fdopen(os.open(output,flags,0o640),'wb') as stdout, os.fdopen(os.open(errors,flags,0o640),'wb') as stderr:
             process = subprocess.Popen([*common, *command], stdout=stdout, stderr=stderr)
             try:
                 while process.poll() is None:
