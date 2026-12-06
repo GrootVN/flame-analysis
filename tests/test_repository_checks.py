@@ -94,8 +94,11 @@ class AdvisoryTests(unittest.TestCase):
             def download(command,**kwargs):
                 self.assertNotIn('/src',str(command));self.assertNotIn('docker.sock',str(command))
                 self.assertIn('--read-only',command);self.assertIn('--download-db-only',str(command))
-                ident=command[-1].split('/')[-1]
-                stage=Path(d)/'versions'/ident/'db';stage.mkdir()
+                mounted=command[command.index('--mount')+1]
+                self.assertIn('/versions/',mounted)
+                stage=Path(mounted.split('src=',1)[1].split(',')[0])/'db';stage.mkdir()
+                self.assertEqual(command[-3],'/advisories')
+                self.assertIn('--cap-add=CHOWN',command)
                 updated=datetime.now(timezone.utc)
                 (stage/'metadata.json').write_text(json.dumps({'Version':2,'UpdatedAt':updated.isoformat(),'NextUpdate':(updated+timedelta(hours=6)).isoformat()}))
                 (stage/'trivy.db').write_bytes(b'fixture')

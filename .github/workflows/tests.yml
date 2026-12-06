@@ -25,10 +25,14 @@ jobs:
       - run: docker build -f scanners.Dockerfile -t flame-scanners:local .
       - run: FLAME_RUN_DOCKER_TESTS=1 python -m unittest discover -s tests -p test_containers.py -v
       - run: docker build -t flame-analysis:local .
+      - run: echo "FLAME_DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)" >> "$GITHUB_ENV"
       - run: docker compose -f compose.yaml -f tests/compose.ci.yaml up -d --wait flame
         env:
           FLAME_ACCESS_TOKEN: ci-local-compose-test
       - run: python tests/compose_acceptance.py
+        env:
+          FLAME_ACCESS_TOKEN: ci-local-compose-test
+      - run: python tests/compose_security.py
         env:
           FLAME_ACCESS_TOKEN: ci-local-compose-test
       - run: |

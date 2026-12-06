@@ -3,6 +3,7 @@ import fcntl
 import hmac
 import json
 import os
+import time
 import httpx
 from pathlib import Path
 from typing import Literal
@@ -95,14 +96,16 @@ def effective_config(config):
 
 
 
-def create_app(directory=None, start_worker=True, access_token=None, public_origin=None):
+def create_app(directory=None, start_worker=None, access_token=None, public_origin=None):
+    if start_worker is None:
+        start_worker = os.getenv('FLAME_RUN_WORKER','1') != '0'
     configured_origin = os.getenv("FLAME_PUBLIC_ORIGIN", "") if public_origin is None else public_origin
     trusted_origin = origin_key(configured_origin.rstrip("/")) if configured_origin else None
     if configured_origin and trusted_origin is None:
         raise ValueError("FLAME_PUBLIC_ORIGIN must be one HTTP(S) origin without a path, credentials, query or fragment")
     store = Store(directory or os.getenv("FLAME_DATA_DIR", ".flame"))
     token = os.getenv("FLAME_ACCESS_TOKEN", "") if access_token is None else access_token
-    catalog=AdvisoryCatalog(os.getenv('FLAME_ADVISORY_DIR') or store.directory/'advisories')
+    catalog=AdvisoryCatalog(os.getenv('FLAME_ADVISORY_DIR') or store.directory/'advisories',read_only=os.getenv('FLAME_RUN_WORKER','1')=='0')
     worker = Worker(store,advisories=catalog)
 
     @asynccontextmanager
@@ -163,25 +166,46 @@ def create_app(directory=None, start_worker=True, access_token=None, public_orig
 
     @app.get("/api/tools")
     def tools():
-        image = runner.image_id()
-        try:
-            installed = runner.available_tools(image) if image else set()
-        except (ValueError, OSError):
-            installed = set()
+        if os.getenv('FLAME_RUN_WORKER','1') == '0':
+            try:
+                state=json.loads((store.directory/'worker-state'/'capabilities.json').read_text())
+                heartbeat=json.loads((store.directory/'worker-state'/'heartbeat.json').read_text())
+                fresh=0 <= time.time()-state['at'] < 90 and 0 <= time.time()-heartbeat['at'] < 45 and heartbeat['alive'] is True
+                installed=set(state['tools']) & runner.TOOLS.keys() if fresh else set()
+            except (OSError,ValueError,KeyError,TypeError):
+                installed=set()
+        else:
+            image = runner.image_id()
+            try:
+                installed = runner.available_tools(image) if image else set()
+            except (ValueError, OSError):
+                installed = set()
         ready = len(installed) == len(runner.TOOLS)
         return {"tools": [{"id": key, **value, "available": key in installed} for key, value in runner.TOOLS.items()],
                 "languages": [{"id": key, "name": value["name"]} for key, value in runner.LANGUAGES.items()],
                 "workflows": [{"id": key, **value} for key, value in WORKFLOWS.items()],
-                "inputTypes":INPUT_TYPES,"advisories":catalog.status(),
+                "inputTypes":INPUT_TYPES,"advisories":advisory_status(),
                 "publicOnly": True, "javaAvailable": False,
                 "message": "Repository scanners ready. Dependency checks also require a fresh advisory database." if ready else "Some scanners are missing. Rebuild the scanner image to install the current checks."}
 
     @app.get('/api/advisories')
     def advisory_status():
-        return catalog.status()
+        result=catalog.status()
+        if os.getenv('FLAME_RUN_WORKER','1')=='0':
+            try:
+                state=json.loads((store.directory/'worker-state'/'advisories.json').read_text())
+                if 0 <= time.time()-state['at'] < 45:
+                    result.update(updating=state['status']['updating'],lastError=state['status']['lastError'])
+            except (OSError,ValueError,KeyError,TypeError):
+                pass
+            result['updating']=result['updating'] or store.control_pending('advisories_refresh')
+        return result
 
     @app.post('/api/advisories/refresh',status_code=202)
     def refresh_advisories():
+        if os.getenv('FLAME_RUN_WORKER','1')=='0':
+            store.request_control('advisories_refresh')
+            return advisory_status()
         return catalog.refresh()
 
     @app.get("/api/revisions")
@@ -198,8 +222,7 @@ def create_app(directory=None, start_worker=True, access_token=None, public_orig
         data = effective_config(config)
         github = GitHub()
         try:
-            image = runner.image_id()
-            installed = runner.available_tools(image) if image else set()
+            installed = {tool['id'] for tool in tools()['tools'] if tool['available']}
             return {**data, **github.resolve(data["repository"], data["revision"]),
                     "scannerAvailable": all(tool in installed for tool in data["toolIds"])}
         finally:

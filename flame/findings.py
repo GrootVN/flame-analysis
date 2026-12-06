@@ -4,7 +4,8 @@ import hashlib
 import io
 import json
 from pathlib import PurePosixPath
-import xml.etree.ElementTree as ET
+from defusedxml import ElementTree as ET
+from defusedxml.common import DefusedXmlException
 
 
 def source_path(value):
@@ -19,8 +20,8 @@ def source_path(value):
 
 def parse_cppcheck(output):
     try:
-        root = ET.fromstring(output)
-    except ET.ParseError as error:
+        root = ET.fromstring(output, forbid_dtd=True, forbid_entities=True, forbid_external=True)
+    except (ET.ParseError, DefusedXmlException) as error:
         raise ValueError("Malformed Cppcheck XML output") from error
     if root.tag != "results" or root.find("errors") is None:
         raise ValueError("Unsupported Cppcheck output")

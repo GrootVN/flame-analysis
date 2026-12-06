@@ -1,6 +1,6 @@
 services:
-  flame:
-    command: [python, /tests/compose_fixture_server.py]
+  worker:
+    command: [python, /tests/compose_fixture_worker.py]
     environment:
       PYTHONPATH: /app
     volumes:

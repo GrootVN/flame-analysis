@@ -222,13 +222,13 @@ Finding queries are paginated with stable ordering. GitHub source links use the 
 
 Use `python -m flame`, which refuses non-loopback binding without a token. An embedding deployment must enforce this requirement itself. For remote use, configure a token and TLS through an authenticated reverse proxy. If its public origin differs from the upstream Host, set `FLAME_PUBLIC_ORIGIN` to the exact browser-facing origin and restart. Only that explicitly configured origin and the direct request origin are accepted; `Forwarded`/`X-Forwarded-Host` do not grant trust. This does not enable wildcard CORS or bypass the token. Static UI files are public; configured token checks protect `/api/` routes. The browser stores its token in sessionStorage and sends it in Authorization headers. Tokens should not appear in URLs, logs, artifacts, or version control.
 
-All token holders share one owner's workspace. This is not a multi-tenant deployment. Linux/WSL2 is required for the filesystem lock; run one process per data directory.
+All token holders share one owner's workspace. This is not a multi-tenant deployment. Linux/WSL2 is required for the filesystem locks. Compose runs one API plus one execution worker per data directory; the Python alternative remains a single combined process.
 
 ### Local Docker deployment
 
-`Dockerfile` builds the Python 3.12 app plus Docker CLI; `compose.yaml` binds `127.0.0.1:${FLAME_PORT:-3000}`, mounts the Docker socket and named `flame-analysis-data` volume, health-checks the UI, and restarts unless explicitly stopped. `Start-Flame.ps1` checks a Linux Engine 26+, preserves existing settings, generates a local token in ignored `.env` when absent, builds both images and waits for startup. No native Windows Python/WSL distribution is used by this option.
+`Dockerfile` builds the Python 3.12 app plus Docker CLI with non-root default UID 10001 and an image-level API healthcheck. Compose binds `127.0.0.1:${FLAME_PORT:-3000}` and shares the named `flame-analysis-data` volume between an API and a separate worker. Only the worker mounts Docker’s socket. `Start-Flame.ps1` checks a Linux Engine 26+, preserves existing settings, generates a local token in ignored `.env` when absent, builds both images and waits for startup. No native Windows Python/WSL distribution is used by this option.
 
-The application container needs Docker socket access to launch sibling scanner containers; that socket grants Docker-administrator capabilities to this trusted local service. It is not exposed to scanners. Scanner mounts use **volume-subpath** to select just the current extracted checkout, preserving `/src` paths, read-only access and existing non-root/no-network/resource restrictions. Mounting the whole data volume into scanners would expose other jobs, the database and artifacts, so it is deliberately avoided. The direct-Python path retains its original host bind mount.
+The worker runs as UID 10002 with the Docker socket’s supplementary group; the API runs as UID 10001 without that group or socket. Neither service has a writable root filesystem or Linux capabilities. The Docker-capable worker remains a trusted Docker-administrator component: separation reduces web-process authority but does not sandbox a compromised worker from the daemon. The API token is not passed to the worker. Scanner mounts use **volume-subpath** to select just the current extracted checkout, preserving `/src` paths, read-only access and existing non-root/no-network/resource restrictions. Mounting the whole data volume into scanners would expose other jobs, the database and artifacts, so it is deliberately avoided. The direct-Python path retains its original host bind mount.
 
 `FLAME_DATA_VOLUME` optionally changes the Compose volume name; `FLAME_PORT` changes the published loopback port. Existing host `.flame` histories are separate from this volume and are not migrated automatically. Keep `.env` private; it is excluded from Git and the image build context. App/CLI base image digests are pinned and should be tested when updated.
 
@@ -244,13 +244,13 @@ The inventory is static file/import inspection only. It neither imports reposito
 
 ### Persistence and recovery
 
-`.flame/flame.sqlite` holds queue/history/findings/reviews; `.flame/artifacts/{scanId}` contains raw output; `.flame/work/{scanId}` is temporary. Checkouts are deleted after runs or recovery. Raw outputs and saved snapshots are retained indefinitely; there is no retention scheduler or delete API. Establish a storage budget before long-running use.
+`.flame/database/flame.sqlite` holds queue/history/findings/reviews; `.flame/artifacts/{scanId}` contains raw output; `.flame/work/{scanId}` is temporary. Checkouts are deleted after runs or recovery. Raw outputs and saved snapshots are retained indefinitely; there is no retention scheduler or delete API. Establish a storage budget before long-running use.
 
 The sidebar separates active jobs from final results. `view=latest` collapses completed/partial/failed runs to the newest submitted finished run per repository (case-insensitive) **before** pagination; active or cancelled runs do not replace a final result. Updating an old review does not promote that old run. This is a presentation change: existing records, reviews, raw artifacts and direct report links remain stored, and `view=all` remains available for existing API clients.
 
-The queue survives restart. Waiting jobs resume; interrupted active jobs become failed and are not silently retried. Startup removes orphan containers/workspaces. A filesystem lock enforces the single-process model; distributed worker leases are future work.
+The queue survives restart. Waiting jobs resume; interrupted active jobs become failed and are not silently retried. Startup removes orphan containers/workspaces. Separate filesystem locks enforce one API and one worker per data directory; distributed worker leases are future work.
 
-Back up SQLite and artifact directories together with the application stopped. Restore both into the data directory, start one instance, and verify saved history and a report. For a development reset, stop the app and move its data directory aside. Do not commit scan data or source evidence.
+Back up SQLite and artifact directories together with both services stopped. Restore both into the data directory, start one instance, and verify saved history and a report. For a development reset, stop the app and move its data directory aside. Do not commit scan data or source evidence.
 
 For failures, inspect tool errors and raw output first, then service stderr. Check `docker info` for daemon/mount access, rebuild the image for missing tools, and verify GitHub repository/revision availability and API rate limits. The README covers user-facing troubleshooting.
 
@@ -267,7 +267,7 @@ python -m unittest discover -s tests -v
 node --check static/app.js
 ```
 
-Node.js is only needed for the syntax check. The regular suite runs 66 unit/API tests and skips ten optional real-container tests. After building the scanner image:
+Node.js is only needed for the syntax check. Test counts are recorded in the PR after the capability/hardening integration. Ten real-container tests remain opt-in.
 
 ```bash
 FLAME_RUN_DOCKER_TESTS=1 python -m unittest discover -s tests -p test_containers.py -v
@@ -293,7 +293,7 @@ The history and evidence browser checks use isolated temporary databases with no
 
 Set `CHROMIUM_PATH` for an existing browser executable, `FLAME_TEST_URL` for another server address, and `FLAME_ACCESS_TOKEN` for a protected test target. Screenshots/reports are written to `.flame/acceptance` by default (`FLAME_TEST_OUTPUT` overrides it). Tests create real scans/reviews and require network/Docker. The C/C++ test uses `david-a-wheeler/flawfinder`; the language and workflow tests use public repository fixtures. The deployment Dockerfile fixture is deliberately unsafe and must not be built/deployed.
 
-Current verification: 66 unit/API tests and ten real-container tests passed. Isolated evidence/history browser checks and a live exact-SHA three-check PR command also passed. Previously verified source/workflow browser coverage is described next. Source browser flows pass for C/C++, Python and shell, including exact source links, reviews, CSV exports and repeat configuration; C/C++ also covers reload persistence, filtering and mobile layout. Credential/deployment browser flows also pass: exclusive tool selection, hidden source-language controls, scope/follow-up on reload and CSV export, repeated workflow settings, exact deployment source links and review, and explicit failure when deployment inputs are absent. Combined-check browser acceptance verifies independent queued analyses, all three checks against one revision, per-check outcomes, preserved source findings when deployment inputs are missing, CSV/reload/repeat settings and mobile layout. Unit tests also preserve retries from clients predating multi-check requests. Real-container tests include risky Kubernetes settings as well as Dockerfiles. The image reports Cppcheck 2.10, Flawfinder 2.0.19, Bandit 1.9.4, ShellCheck 0.9.0, Gitleaks 8.30.1 Trivy 0.77.0 and Semgrep CE 1.188.0. Findings vary with revisions and tool versions.
+Previous capability baseline verification: 66 unit/API tests and ten real-container tests passed. Isolated evidence/history browser checks and a live exact-SHA three-check PR command also passed. Previously verified source/workflow browser coverage is described next. Source browser flows pass for C/C++, Python and shell, including exact source links, reviews, CSV exports and repeat configuration; C/C++ also covers reload persistence, filtering and mobile layout. Credential/deployment browser flows also pass: exclusive tool selection, hidden source-language controls, scope/follow-up on reload and CSV export, repeated workflow settings, exact deployment source links and review, and explicit failure when deployment inputs are absent. Combined-check browser acceptance verifies independent queued analyses, all three checks against one revision, per-check outcomes, preserved source findings when deployment inputs are missing, CSV/reload/repeat settings and mobile layout. Unit tests also preserve retries from clients predating multi-check requests. Real-container tests include risky Kubernetes settings as well as Dockerfiles. The image reports Cppcheck 2.10, Flawfinder 2.0.19, Bandit 1.9.4, ShellCheck 0.9.0, Gitleaks 8.30.1 Trivy 0.77.0 and Semgrep CE 1.188.0. Findings vary with revisions and tool versions.
 
 ## Roadmap
 
@@ -396,3 +396,34 @@ For a real frozen study, supply `schemaVersion: flame-validation-v1`, `kind: hel
 **The project's <2% target remains unproven until an agreed, representative, independently adjudicated study is supplied.** Functional scanner tests, deduplication regression success and a false-positive review dropdown do not establish it. Agree whether FDP or FPR governs the milestone before interpreting its threshold.
 
 Additional upstream references: [Trivy language-package behavior](https://trivy.dev/docs/latest/scanner/vulnerability/), [Semgrep taint model](https://docs.semgrep.dev/writing-rules/data-flow/taint-mode/overview). Native Docker Desktop acceptance also exercises real advisory updates, known vulnerable/clean lockfiles, all five checks and DB provenance via `tests/repository_checks_acceptance.py`; it is opt-in because it needs registry/GitHub access.
+
+
+## Web/worker privilege boundary and data migration
+
+Compose starts a one-shot `data-init` service before either persistent role. It has no network or Docker socket and only ownership/mode capabilities. It refuses symlinks/hardlinks/special files and live service locks, saves a legacy-database backup, performs a same-filesystem SQLite move after recovery/checkpoint, and establishes these permissions:
+
+| Location | Ownership and access |
+| --- | --- |
+| Data root | root:10001, sticky/group writable; API cannot rename worker-owned roots |
+| `database/` | API:shared group, writable by API and worker for SQLite journals/recovery |
+| `work/`, `artifacts/`, `worker-state/` | worker:shared group; API can read/traverse, cannot write |
+| Raw scanner streams | worker:shared group, mode 0640 |
+
+The existing database schema/report IDs remain intact. Legacy `flame.sqlite` moves into `database/flame.sqlite`; journal files are quiesced before atomic rename. Direct-Python migration similarly refuses live process locks; back up the host data folder before upgrading. Never initialize/migrate against running services. `Start-Flame.ps1` builds, stops both roles, and then starts the dependency chain. The PowerShell launcher discovers/saves the socket group. Direct Compose deployments on Linux with a nonzero socket group must set `FLAME_DOCKER_GID` accordingly. The default group 0 supports Docker Desktop; this group is granted only to the worker.
+
+The API obtains scanner capabilities from a fresh worker-owned state report, not Docker calls. Expired/dead-worker state reports no available tools. The worker revalidates UUID, repository, revision, subdirectory, supported tools/checks/language and required SHA before filesystem preparation or Docker execution. SQLite row identity is authoritative. The API can still alter its shared queue/database if compromised: this is a bounded worker input contract, not an authenticated multi-tenant queue or protection from API-induced denial of service.
+
+The worker heartbeat detects a dead processing thread, and a process lock prevents a second worker from cleaning another worker’s source files. Interrupted jobs remain explicit failures under the established recovery policy. The dedicated worker needs no HTTP listener or shared-workspace token.
+
+Cppcheck XML is parsed with pinned defusedxml and explicit `forbid_dtd`, `forbid_entities`, and `forbid_external`. Malicious constructs become processing errors/partial coverage, never a clean assessment. Serialization and stored legacy report bytes remain compatible.
+
+`tests/compose_security.py` exercises real deployed identities, absence of a web Docker socket, denied web writes/renames of worker files, protected raw evidence and invalid shared-queue jobs failing closed. The regular Compose acceptance test still executes all three real scanner workflows, and restart checks verify persistence. These checks complement source review; they do not establish tenant isolation, a formal certificate, or real-world false-positive accuracy.
+
+
+### Advisory refresh across the execution boundary
+
+In split Compose mode, the web API mounts the advisory volume read-only and enqueues only the fixed advisory-refresh operation in SQLite. Pending/running state survives the queue handoff and is exposed as updating until the worker publishes its final status. The worker owns the mutable catalog and pins, so a concurrent refresh preserves versions in use by dependency scans. The updater container mounts only its newly allocated staging directory, never the queue, source, Docker socket or existing published DB versions; its limited CHOWN capability returns downloaded files to the worker UID. Scanners continue to mount advisory data read-only without network access.
+
+A root-owned layout marker lets later `compose up` calls verify an initialized layout without reapplying ownership while services are active. A new migration still requires both service locks to be free. The initializer also migrates ownership of an existing advisory cache without changing its version identity or contents. Supported dependency and semantic checks from the repository-capability work are preserved in the worker contract.
+
+The hardening review separates inherited observations from introduced behavior. XML entity handling and Docker control in the HTTP process have concrete mitigations; the execution worker still holds Docker-administrator authority and remains trusted. Shared-token identity, formal signing/certification, a representative independent accuracy study and distributed leases remain separate requirements. No independent human approval or accredited assurance is implied by the automated review/tests.
