@@ -1,0 +1,39 @@
+rules:
+  - id: flame.python.request-to-sql
+    languages: [python]
+    mode: taint
+    severity: ERROR
+    message: Request-controlled data reaches the SQL statement. Use a constant query with bound parameters.
+    metadata:
+      cwe: CWE-89
+      rulePack: flame-python-web-v1
+    pattern-sources:
+      - pattern: $REQUEST.query_params.get(...)
+        exact: true
+      - pattern: $REQUEST.args.get(...)
+        exact: true
+      - pattern: $REQUEST.GET.get(...)
+        exact: true
+    pattern-sinks:
+      - patterns:
+          - pattern: $DB.execute($QUERY, ...)
+          - focus-metavariable: $QUERY
+  - id: flame.python.request-to-file
+    languages: [python]
+    mode: taint
+    severity: WARNING
+    message: Request-controlled data reaches a file path. Validate against an allowed directory or explicit allowlist.
+    metadata:
+      cwe: CWE-22
+      rulePack: flame-python-web-v1
+    pattern-sources:
+      - pattern: $REQUEST.query_params.get(...)
+        exact: true
+      - pattern: $REQUEST.args.get(...)
+        exact: true
+      - pattern: $REQUEST.GET.get(...)
+        exact: true
+    pattern-sinks:
+      - patterns:
+          - pattern: open($PATH, ...)
+          - focus-metavariable: $PATH
