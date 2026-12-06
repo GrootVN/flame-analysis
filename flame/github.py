@@ -27,9 +27,12 @@ def validate_scope(value):
 
 
 class GitHub:
-    def __init__(self):
-        # Public-only MVP. Never inherit host GitHub credentials into jobs or requests.
-        self.client = httpx.Client(timeout=30, headers={"Accept": "application/vnd.github+json", "User-Agent": "flame-analysis"})
+    def __init__(self, token=None):
+        # Only explicit trusted-client credentials; never inherit host git credentials.
+        headers = {"Accept": "application/vnd.github+json", "User-Agent": "flame-analysis"}
+        if token:
+            headers['Authorization'] = 'Bearer ' + token
+        self.client = httpx.Client(timeout=30, headers=headers)
 
     def close(self):
         self.client.close()
@@ -45,6 +48,8 @@ class GitHub:
 
     def resolve(self, repository, revision):
         repo = self.get("repos/" + repository)
+        if repo.get('private'):
+            raise ValueError('Private repositories are not supported by this scanner workflow')
         ref = revision or repo["default_branch"]
         commit = self.get(f"repos/{repository}/commits/{quote(ref, safe='')}")
         return {"repository": repo["full_name"], "repositoryId": repo["id"], "revision": ref, "commit": commit["sha"]}

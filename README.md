@@ -195,3 +195,12 @@ Rebuilding installs new or updated scanners; restarting alone does not update an
 ## For developers and administrators
 
 The [technical reference](docs/technical-reference.md) contains [architecture diagrams](docs/technical-reference.md#architecture), [use-case decisions and deferred integrations](docs/technical-reference.md#use-cases-and-integration-decisions), API details, scanner behavior and licenses, configuration, backups, and tests. Everything needed to start using FLAME is on this page.
+
+
+## PR automation and saved evidence
+
+Public PRs can run the [pinned-engine scanning workflow](docs/technical-reference.md#automatic-pull-request-scanning). Every result identifies the exact PR head inspected; report mode and finding-threshold mode are explicit. Required incomplete scans fail.
+
+Exports now preserve immutable evidence snapshots with scanner/image/application provenance. Open **Saved reports** for prior snapshots or **Review history** inside a finding for recorded decisions. All current reviewers still share the workspace identity.
+
+The [validation command](docs/technical-reference.md#deduplication-and-false-positive-validation) tests safe deduplication and evaluates independently labeled corpora. The <2% false-positive target has not yet been established by an empirical study.

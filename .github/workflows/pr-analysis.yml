@@ -1,0 +1,17 @@
+name: FLAME PR analysis
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: flame-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  analysis:
+    uses: ./.github/workflows/flame-pr.yml
+    with:
+      engine_revision: 7784175e3d71fbadbb2a8ffd363026166a134b7d
+      language: python
+      checks: source,secrets,iac
+      max_findings: -1

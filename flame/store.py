@@ -2,11 +2,13 @@
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
+import hashlib
 from pathlib import Path
 import sqlite3
 import threading
 import uuid
 from .workflows import selected_checks
+from .evidence import canonical, digest, artifact_manifest
 
 TERMINAL = {"completed", "partial", "failed", "cancelled"}
 
@@ -38,6 +40,20 @@ class Store:
                 CREATE TABLE IF NOT EXISTS scans(id TEXT PRIMARY KEY, state TEXT, key TEXT UNIQUE, payload TEXT, document TEXT);
                 CREATE TABLE IF NOT EXISTS events(sequence INTEGER PRIMARY KEY AUTOINCREMENT, scan_id TEXT, type TEXT, created_at TEXT, message TEXT);
                 CREATE INDEX IF NOT EXISTS events_scan ON events(scan_id, sequence);
+                CREATE TABLE IF NOT EXISTS review_history(sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                    scan_id TEXT NOT NULL, finding_id TEXT NOT NULL, record TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS reviews_finding ON review_history(scan_id, finding_id, sequence);
+                CREATE TABLE IF NOT EXISTS reports(id TEXT PRIMARY KEY, scan_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL, manifest TEXT NOT NULL, text TEXT NOT NULL, csv TEXT NOT NULL, hashes TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS reports_scan ON reports(scan_id, created_at);
+                CREATE TRIGGER IF NOT EXISTS review_no_update BEFORE UPDATE ON review_history
+                    BEGIN SELECT RAISE(ABORT, 'Review history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS review_no_delete BEFORE DELETE ON review_history
+                    BEGIN SELECT RAISE(ABORT, 'Review history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS report_no_update BEFORE UPDATE ON reports
+                    BEGIN SELECT RAISE(ABORT, 'Reports are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS report_no_delete BEFORE DELETE ON reports
+                    BEGIN SELECT RAISE(ABORT, 'Reports are immutable'); END;
             ''')
 
     @contextmanager
@@ -139,3 +155,85 @@ class Store:
             db.execute("UPDATE scans SET state='preparing',document=? WHERE id=?", (json.dumps(doc), row["id"]))
             self._event(db, row["id"], "state", "preparing")
             return doc
+
+
+    def review(self, scan_id, finding_id, status, note, version):
+        # The existing shared token authenticates a workspace, not an individual.
+        # Never accept a caller-supplied identity as an authenticated reviewer.
+        with self.transaction() as db:
+            row = db.execute("SELECT document FROM scans WHERE id=?", (scan_id,)).fetchone()
+            if row is None:
+                raise KeyError(scan_id)
+            doc = json.loads(row[0])
+            if doc['state'] not in TERMINAL:
+                raise Conflict('Review is available after the scan finishes')
+            finding = next((f for f in doc['findings'] if f['id'] == finding_id), None)
+            if finding is None:
+                raise KeyError(finding_id)
+            previous = finding['review']
+            if previous['version'] != version:
+                raise Conflict('This review changed. Refresh before saving again.')
+            current = dict(status=status, note=note, version=version + 1,
+                           updatedAt=now(), reviewer='workspace owner')
+            record = dict(previous=previous, current=current,
+                          actor={'type': 'shared_workspace', 'id': 'workspace owner'})
+            db.execute('INSERT INTO review_history(scan_id,finding_id,record) VALUES(?,?,?)',
+                       (scan_id, finding_id, canonical(record)))
+            finding['review'] = current
+            doc['updatedAt'] = current['updatedAt']
+            db.execute('UPDATE scans SET document=? WHERE id=?', (canonical(doc), scan_id))
+            self._event(db, scan_id, 'review', f"Review version {current['version']} recorded for {finding_id}")
+            return current
+
+    def reviews(self, scan_id, finding_id, after=0, limit=100):
+        doc = self.get(scan_id)
+        if not any(f['id'] == finding_id for f in doc['findings']):
+            raise KeyError(finding_id)
+        with self.transaction() as db:
+            return [dict(sequence=r['sequence'], **json.loads(r['record'])) for r in db.execute(
+                'SELECT sequence,record FROM review_history WHERE scan_id=? AND finding_id=? AND sequence>? ORDER BY sequence LIMIT ?',
+                (scan_id, finding_id, after, limit))]
+
+    def save_report(self, scan_id):
+        from .findings import export_report
+        with self.transaction() as db:
+            row = db.execute('SELECT document FROM scans WHERE id=?', (scan_id,)).fetchone()
+            if row is None:
+                raise KeyError(scan_id)
+            scan = json.loads(row[0])
+            if scan['state'] not in TERMINAL:
+                raise Conflict('Reports are available after the scan finishes')
+            history = [dict(sequence=r['sequence'], findingId=r['finding_id'], **json.loads(r['record']))
+                       for r in db.execute('SELECT sequence,finding_id,record FROM review_history WHERE scan_id=? ORDER BY sequence', (scan_id,))]
+            manifest = dict(schemaVersion='flame-evidence-v1', scan=scan, reviewHistory=history,
+                            artifacts=artifact_manifest(self.directory, scan),
+                            assurance='Unsigned scan evidence; no certification or individual reviewer identity')
+            report_id = digest(manifest)
+            saved = {**scan, 'evidenceId': report_id}
+            text, csv = export_report(saved, 'text'), export_report(saved, 'csv')
+            hashes = canonical({kind: hashlib.sha256(value.encode()).hexdigest() for kind, value in [('text', text), ('csv', csv)]})
+            db.execute('INSERT OR IGNORE INTO reports VALUES(?,?,?,?,?,?,?)',
+                       (report_id, scan_id, now(), canonical(manifest), text, csv, hashes))
+        return self.report(scan_id, report_id)
+
+    def report(self, scan_id, report_id):
+        with self.transaction() as db:
+            row = db.execute('SELECT * FROM reports WHERE id=? AND scan_id=?', (report_id, scan_id)).fetchone()
+            if row is None:
+                raise KeyError(report_id)
+            result = dict(row)
+        if hashlib.sha256(result['manifest'].encode()).hexdigest() != report_id:
+            raise Conflict('Evidence manifest digest mismatch')
+        # Verify saved bytes, without rerendering with a future application version.
+        manifest = json.loads(result['manifest'])
+        hashes = json.loads(result['hashes'])
+        if any(hashlib.sha256(result[kind].encode()).hexdigest() != hashes[kind] for kind in ('text', 'csv')):
+            raise Conflict('Evidence rendering mismatch')
+        result['manifest'] = manifest
+        return result
+
+    def reports(self, scan_id, limit=50, offset=0):
+        self.get(scan_id)
+        with self.transaction() as db:
+            return [dict(r) for r in db.execute('SELECT id,created_at FROM reports WHERE scan_id=? ORDER BY rowid DESC LIMIT ? OFFSET ?',
+                                               (scan_id, limit, offset))]
