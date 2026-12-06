@@ -92,7 +92,7 @@ class AdvisoryCatalog:
             mounted=runner.advisory_mount(self.root,readonly=False)
             result=subprocess.run(['docker','run','--rm','--name',self.container,'--user','0:0',
                 '--read-only','--cap-drop=ALL','--security-opt=no-new-privileges','--memory=512m','--cpus=1','--pids-limit=64',
-                '--tmpfs','/tmp:rw,noexec,nosuid,size=64m','--mount',mounted,image,'sh','-c',
+                '--tmpfs','/tmp:rw,noexec,nosuid,size=64m','-e','TMPDIR=/advisories/versions/'+ident,'--mount',mounted,image,'sh','-c',
                 'trivy image --download-db-only --db-repository ghcr.io/aquasecurity/trivy-db:2 --cache-dir "$1" --skip-version-check --disable-telemetry && chmod -R a+rX "$1"/db',
                 'flame-update','/advisories/versions/'+ident],
                 capture_output=True,text=True,timeout=300)
