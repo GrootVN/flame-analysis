@@ -5,7 +5,7 @@ on:
       engine_revision:
         description: Reviewed immutable scanner-engine commit in GrootVN/flame-analysis
         type: string
-        default: 7784175e3d71fbadbb2a8ffd363026166a134b7d
+        default: ea036254e532deac27c146de9813214a8fcc7b39
       language:
         type: string
         default: python
