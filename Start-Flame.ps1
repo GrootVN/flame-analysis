@@ -40,7 +40,11 @@ try {
     [IO.File]::WriteAllText($envPath, $settings, (New-Object Text.UTF8Encoding $false))
     & docker compose stop flame worker
     if ($LASTEXITCODE -ne 0) { throw 'Could not stop services for the data migration.' }
-    & docker compose up -d --wait flame
+    & docker compose run --rm --no-deps data-init
+    if ($LASTEXITCODE -ne 0) { throw 'Data initialization failed; existing history was preserved.' }
+    & docker compose up -d --no-deps --wait worker
+    if ($LASTEXITCODE -ne 0) { throw 'Scanner worker did not start. Run: docker compose logs worker' }
+    & docker compose up -d --no-deps --wait flame
     if ($LASTEXITCODE -ne 0) { throw 'FLAME did not start. Run: docker compose logs flame' }
     $binding = & docker compose port flame 3000
     if ($LASTEXITCODE -ne 0) { throw 'Could not find the local FLAME port.' }

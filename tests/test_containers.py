@@ -13,7 +13,7 @@ class ContainerTests(unittest.TestCase):
     def setUp(self):
         self.image = runner.image_id()
         self.assertIsNotNone(self.image)
-        self.temp = tempfile.TemporaryDirectory()
+        self.temp = tempfile.TemporaryDirectory(dir=os.getenv('FLAME_CONTAINER_TEST_DIR') or None)
         root = Path(self.temp.name); root.chmod(0o755)
         self.source = root / 'source'; self.source.mkdir(); self.source.chmod(0o755)
         self.artifacts = root / 'artifacts'; self.artifacts.mkdir()
@@ -53,6 +53,13 @@ class ContainerTests(unittest.TestCase):
         self.write_source('script.sh', '#!/bin/sh\nprintf "%s\\n" "$1"\n')
         clean = self.run_tool('shellcheck')
         self.assertFalse(clean.observations); self.assertFalse(clean.errors)
+
+    def test_bandit_large_input_keeps_json_output_without_progress_banner(self):
+        for index in range(60):
+            self.write_source(f'clean_{index}.py','def square(value):\n    return value * value\n')
+        parsed=self.run_tool('bandit')
+        self.assertFalse(parsed.errors)
+        self.assertFalse(parsed.observations)
 
     def test_bandit_ignores_repository_ini(self):
         self.write_source('app.py', 'import subprocess\nsubprocess.call("echo " + input(), shell=True)\n')

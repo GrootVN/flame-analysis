@@ -164,3 +164,10 @@ class AdvisoryDelegationTests(unittest.TestCase):
             mount=advisory_stage_mount('/advisories','a'*32)
             self.assertIn('volume-subpath=versions/'+'a'*32,mount)
             with self.assertRaises(ValueError):advisory_stage_mount('/advisories','../escape')
+
+
+class DatabasePermissionTests(unittest.TestCase):
+    def test_new_sqlite_database_is_explicitly_writable_by_the_shared_group(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store=Store(folder)
+            self.assertEqual(store.path.stat().st_mode & 0o777,0o660)

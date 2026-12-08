@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
+import os
 import hashlib
 from pathlib import Path
 import sqlite3
@@ -66,6 +67,10 @@ class Store:
             if self.path.is_symlink() or self.path.parent.is_symlink():
                 raise ValueError('Database paths cannot be symbolic links')
             db = sqlite3.connect(self.path)
+            # SQLite creates a new file as 0644 before umask, so umask alone
+            # cannot grant the shared API/worker group write access.
+            if self.path.stat().st_uid==os.getuid():
+                self.path.chmod(0o660)
             db.row_factory = sqlite3.Row
             try:
                 db.execute("BEGIN IMMEDIATE")

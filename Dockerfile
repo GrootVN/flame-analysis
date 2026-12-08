@@ -6,6 +6,7 @@ COPY --chmod=0444 requirements.txt docker-entrypoint.sh ./
 RUN python -m pip install --no-cache-dir -r requirements.txt \
     && groupadd --gid 10001 flame \
     && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /tmp flame \
+    && useradd --uid 10002 --gid 10001 --no-create-home --home-dir /tmp flame-worker \
     && chmod 0555 /app/docker-entrypoint.sh
 COPY --chmod=0555 flame/ ./flame/
 COPY --chmod=0555 static/ ./static/

@@ -43,6 +43,10 @@ jobs:
       - run: python tests/compose_acceptance.py --existing
         env:
           FLAME_ACCESS_TOKEN: ci-local-compose-test
+      - if: failure()
+        run: docker compose -f compose.yaml -f tests/compose.ci.yaml logs --tail=120
+        env:
+          FLAME_ACCESS_TOKEN: ci-local-compose-test
       - if: always()
         run: docker compose -f compose.yaml -f tests/compose.ci.yaml down
         env:

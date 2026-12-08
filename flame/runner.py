@@ -103,7 +103,7 @@ def execute(scan_id, tool, source, scope, artifact_directory, cancelled, timeout
     elif tool == "flawfinder":
         command = ["flawfinder", "--csv", "--quiet", target]
     elif tool == "bandit":
-        command = ["bandit", "--recursive", "--format", "json", "--ignore-nosec", "--ini", "/opt/flame/bandit.ini", "--exit-zero", target]
+        command = ["bandit", "--quiet", "--recursive", "--format", "json", "--ignore-nosec", "--ini", "/opt/flame/bandit.ini", "--exit-zero", target]
     elif tool == "shellcheck":
         command = ["python3", "/opt/flame/shellcheck_scan.py", target]
     elif tool == "gitleaks":
