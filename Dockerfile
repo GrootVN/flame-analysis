@@ -3,7 +3,8 @@ FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1
 WORKDIR /app
 COPY --from=docker_cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --chmod=0444 requirements.txt docker-entrypoint.sh ./
-RUN python -m pip install --no-cache-dir -r requirements.txt \
+RUN sed -i 's/\r$//' /app/docker-entrypoint.sh \
+    && python -m pip install --no-cache-dir -r requirements.txt \
     && groupadd --gid 10001 flame \
     && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /tmp flame \
     && useradd --uid 10002 --gid 10001 --no-create-home --home-dir /tmp flame-worker \
