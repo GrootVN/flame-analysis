@@ -25,9 +25,15 @@ def sha256(path):
 
 
 class AdvisoryCatalog:
-    def __init__(self, root=None):
+    def __init__(self, root=None, read_only=False):
         self.root=Path(root or os.getenv('FLAME_ADVISORY_DIR','.flame/advisories')).resolve()
-        self.root.mkdir(parents=True,exist_ok=True)
+        self.read_only=read_only
+        if not read_only:
+            existed=self.root.exists()
+            self.root.mkdir(mode=0o755,parents=True,exist_ok=True)
+            if not existed: self.root.chmod(0o755)
+            (self.root/'versions').mkdir(mode=0o755,exist_ok=True)
+            (self.root/'versions').chmod(0o755)
         self.lock=threading.RLock()
         self.thread=None;self.error=None;self.pins=set()
         self.container='flame-db-refresh-'+hashlib.sha256((str(self.root)+os.getenv('FLAME_ADVISORY_VOLUME','')).encode()).hexdigest()[:12]
@@ -74,6 +80,7 @@ class AdvisoryCatalog:
             with self.lock: self.pins.discard(record['id'])
 
     def refresh(self):
+        if self.read_only: raise ValueError('Advisory refresh must be queued to the worker')
         with self.lock:
             if self.thread and self.thread.is_alive(): return self.status()
             self.error=None
@@ -89,12 +96,12 @@ class AdvisoryCatalog:
             image=runner.image_id()
             if not image: raise ValueError('Build the scanner image before refreshing advisories')
             stage.mkdir(parents=True);stage.chmod(0o777)
-            mounted=runner.advisory_mount(self.root,readonly=False)
+            mounted=runner.advisory_stage_mount(self.root,ident)
             result=subprocess.run(['docker','run','--rm','--name',self.container,'--user','0:0',
-                '--read-only','--cap-drop=ALL','--security-opt=no-new-privileges','--memory=512m','--cpus=1','--pids-limit=64',
-                '--tmpfs','/tmp:rw,noexec,nosuid,size=64m','-e','TMPDIR=/advisories/versions/'+ident,'--mount',mounted,image,'sh','-c',
-                'trivy image --download-db-only --db-repository ghcr.io/aquasecurity/trivy-db:2 --cache-dir "$1" --skip-version-check --disable-telemetry && chmod -R a+rX "$1"/db',
-                'flame-update','/advisories/versions/'+ident],
+                '--read-only','--cap-drop=ALL','--cap-add=CHOWN','--security-opt=no-new-privileges','--memory=512m','--cpus=1','--pids-limit=64',
+                '--tmpfs','/tmp:rw,noexec,nosuid,size=64m','-e','TMPDIR=/advisories','--mount',mounted,image,'sh','-c',
+                'trivy image --download-db-only --db-repository ghcr.io/aquasecurity/trivy-db:2 --cache-dir "$1" --skip-version-check --disable-telemetry && chmod -R a+rX "$1"/db && chown -R "$2:$3" "$1"',
+                'flame-update','/advisories',str(os.getuid()),str(os.getgid())],
                 capture_output=True,text=True,timeout=300)
             if result.returncode: raise ValueError('Database download failed. Check registry/network access and retry.')
             metadata=json.loads((stage/'db'/'metadata.json').read_text())

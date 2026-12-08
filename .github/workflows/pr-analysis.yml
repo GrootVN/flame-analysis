@@ -11,7 +11,7 @@ jobs:
   analysis:
     uses: ./.github/workflows/flame-pr.yml
     with:
-      engine_revision: 7784175e3d71fbadbb2a8ffd363026166a134b7d
+      engine_revision: ea036254e532deac27c146de9813214a8fcc7b39
       language: python
       checks: source,secrets,iac
       max_findings: -1
