@@ -35,15 +35,15 @@ jobs:
       - run: python tests/compose_security.py
         env:
           FLAME_ACCESS_TOKEN: ci-local-compose-test
-      - run: python tests/repository_checks_acceptance.py
-        env:
-          FLAME_ACCESS_TOKEN: ci-local-compose-test
       - run: |
           docker compose -f compose.yaml -f tests/compose.ci.yaml restart flame
           docker compose -f compose.yaml -f tests/compose.ci.yaml up -d --wait flame
         env:
           FLAME_ACCESS_TOKEN: ci-local-compose-test
       - run: python tests/compose_acceptance.py --existing
+        env:
+          FLAME_ACCESS_TOKEN: ci-local-compose-test
+      - run: python tests/repository_checks_acceptance.py
         env:
           FLAME_ACCESS_TOKEN: ci-local-compose-test
       - if: failure()
